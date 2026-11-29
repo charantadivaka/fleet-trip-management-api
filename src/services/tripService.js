@@ -1,0 +1,339 @@
+import crypto from 'crypto';
+import { query, getConnection } from '../config/db.js';
+import { NotFoundError, ConflictError, BadRequestError } from '../utils/errors.js';
+
+export class TripService {
+  /**
+   * Create a trip with strict active trip duplicate prevention
+   * Ensures that neither the vehicle nor the driver is currently on an ACTIVE trip.
+   */
+  static async createTrip({
+    vehicleId,
+    driverId,
+    startTime,
+    endTime = null,
+    distance = 0.00,
+    fare = 0.00,
+    status = 'ACTIVE',
+  }) {
+    // Acquire dedicated connection for atomic transaction
+    const connection = await getConnection();
+
+    try {
+      await connection.beginTransaction();
+
+      // 1. Verify vehicle exists and is operational
+      const [vehicleRows] = await connection.execute(
+        'SELECT id, model, make, status FROM vehicles WHERE id = ?',
+        [vehicleId]
+      );
+      if (vehicleRows.length === 0) {
+        throw new NotFoundError(`Vehicle with ID '${vehicleId}' does not exist`);
+      }
+      const vehicle = vehicleRows[0];
+      if (vehicle.status === 'MAINTENANCE') {
+        throw new ConflictError(
+          `Vehicle '${vehicleId}' (${vehicle.make} ${vehicle.model}) is currently in MAINTENANCE and cannot be dispatched`
+        );
+      }
+
+      // 2. Verify driver exists and is active
+      const [driverRows] = await connection.execute(
+        'SELECT id, name, status FROM drivers WHERE id = ?',
+        [driverId]
+      );
+      if (driverRows.length === 0) {
+        throw new NotFoundError(`Driver with ID '${driverId}' does not exist`);
+      }
+      const driver = driverRows[0];
+      if (driver.status !== 'ACTIVE') {
+        throw new ConflictError(
+          `Cannot create trip for driver '${driver.name}' because driver account is INACTIVE`
+        );
+      }
+
+      // 3. CORE REQUIREMENT: Prevent duplicate active trips for the same vehicle
+      if (status === 'ACTIVE') {
+        const [activeVehicles] = await connection.execute(
+          `SELECT id, start_time FROM trips 
+           WHERE vehicle_id = ? AND status = 'ACTIVE' 
+           FOR UPDATE`,
+          [vehicleId]
+        );
+
+        if (activeVehicles.length > 0) {
+          throw new ConflictError(
+            `Vehicle '${vehicleId}' already has an active trip in progress (Trip ID: ${activeVehicles[0].id})`
+          );
+        }
+
+        // Fleet Safety Guard: Ensure driver is not concurrently on another active trip
+        const [activeDrivers] = await connection.execute(
+          `SELECT id, start_time FROM trips 
+           WHERE driver_id = ? AND status = 'ACTIVE' 
+           FOR UPDATE`,
+          [driverId]
+        );
+
+        if (activeDrivers.length > 0) {
+          throw new ConflictError(
+            `Driver '${driver.name}' (${driverId}) is already assigned to an active trip (Trip ID: ${activeDrivers[0].id})`
+          );
+        }
+      }
+
+      // 4. Insert trip
+      const tripId = crypto.randomUUID();
+      const formattedStartTime = new Date(startTime).toISOString().slice(0, 19).replace('T', ' ');
+      const formattedEndTime = endTime ? new Date(endTime).toISOString().slice(0, 19).replace('T', ' ') : null;
+
+      await connection.execute(
+        `INSERT INTO trips (id, vehicle_id, driver_id, start_time, end_time, distance, fare, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [tripId, vehicleId, driverId, formattedStartTime, formattedEndTime, distance, fare, status]
+      );
+
+      // 5. Update vehicle to ASSIGNED status with this driver if creating an active trip
+      if (status === 'ACTIVE') {
+        await connection.execute(
+          "UPDATE vehicles SET current_driver_id = ?, status = 'ASSIGNED' WHERE id = ?",
+          [driverId, vehicleId]
+        );
+      }
+
+      await connection.commit();
+
+      // Return complete trip record
+      return await this.getTripById(tripId);
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  /**
+   * Return trips with dynamic filters and pagination
+   * Filters: driverId, vehicleId, date range (startDate & endDate), minFare, status
+   */
+  static async getTrips({
+    driverId,
+    vehicleId,
+    startDate,
+    endDate,
+    minFare,
+    status,
+    page = 1,
+    limit = 10,
+  }) {
+    const conditions = [];
+    const params = [];
+
+    if (driverId) {
+      conditions.push('t.driver_id = ?');
+      params.push(driverId);
+    }
+
+    if (vehicleId) {
+      conditions.push('t.vehicle_id = ?');
+      params.push(vehicleId);
+    }
+
+    if (startDate) {
+      conditions.push('t.start_time >= ?');
+      params.push(new Date(startDate).toISOString().slice(0, 19).replace('T', ' '));
+    }
+
+    if (endDate) {
+      conditions.push('t.start_time <= ?');
+      params.push(new Date(endDate).toISOString().slice(0, 19).replace('T', ' '));
+    }
+
+    if (minFare !== undefined && minFare !== null) {
+      conditions.push('t.fare >= ?');
+      params.push(Number(minFare));
+    }
+
+    if (status) {
+      conditions.push('t.status = ?');
+      params.push(status);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    // Count total matching records
+    const [countResult] = await query(
+      `SELECT COUNT(*) AS total FROM trips t ${whereClause}`,
+      params
+    );
+    const total = countResult[0].total;
+
+    // Fetch paginated trips with driver and vehicle metadata
+    const offset = (page - 1) * limit;
+    const fetchParams = [...params, Number(limit), Number(offset)];
+
+    const [rows] = await query(
+      `SELECT 
+         t.id, 
+         t.vehicle_id AS vehicleId, 
+         t.driver_id AS driverId, 
+         t.start_time AS startTime, 
+         t.end_time AS endTime, 
+         t.distance, 
+         t.fare, 
+         t.status, 
+         t.created_at AS createdAt, 
+         t.updated_at AS updatedAt,
+         d.name AS driverName, 
+         d.email AS driverEmail,
+         d.phone AS driverPhone,
+         v.plate_number AS vehiclePlate, 
+         v.model AS vehicleModel, 
+         v.make AS vehicleMake
+       FROM trips t
+       INNER JOIN drivers d ON t.driver_id = d.id
+       INNER JOIN vehicles v ON t.vehicle_id = v.id
+       ${whereClause}
+       ORDER BY t.start_time DESC
+       LIMIT ? OFFSET ?`,
+      fetchParams
+    );
+
+    const trips = rows.map((row) => ({
+      id: row.id,
+      vehicleId: row.vehicleId,
+      driverId: row.driverId,
+      startTime: row.startTime,
+      endTime: row.endTime,
+      distance: parseFloat(row.distance),
+      fare: parseFloat(row.fare),
+      status: row.status,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      driver: {
+        id: row.driverId,
+        name: row.driverName,
+        email: row.driverEmail,
+        phone: row.driverPhone,
+      },
+      vehicle: {
+        id: row.vehicleId,
+        plateNumber: row.vehiclePlate,
+        model: row.vehicleModel,
+        make: row.vehicleMake,
+      },
+    }));
+
+    return { trips, total, page, limit };
+  }
+
+  /**
+   * Get single trip by ID with populated driver and vehicle
+   */
+  static async getTripById(id) {
+    const [rows] = await query(
+      `SELECT 
+         t.id, 
+         t.vehicle_id AS vehicleId, 
+         t.driver_id AS driverId, 
+         t.start_time AS startTime, 
+         t.end_time AS endTime, 
+         t.distance, 
+         t.fare, 
+         t.status, 
+         t.created_at AS createdAt, 
+         t.updated_at AS updatedAt,
+         d.name AS driverName, 
+         d.email AS driverEmail,
+         d.phone AS driverPhone,
+         v.plate_number AS vehiclePlate, 
+         v.model AS vehicleModel, 
+         v.make AS vehicleMake
+       FROM trips t
+       INNER JOIN drivers d ON t.driver_id = d.id
+       INNER JOIN vehicles v ON t.vehicle_id = v.id
+       WHERE t.id = ?`,
+      [id]
+    );
+
+    if (rows.length === 0) {
+      throw new NotFoundError(`Trip with ID '${id}' was not found`);
+    }
+
+    const row = rows[0];
+    return {
+      id: row.id,
+      vehicleId: row.vehicleId,
+      driverId: row.driverId,
+      startTime: row.startTime,
+      endTime: row.endTime,
+      distance: parseFloat(row.distance),
+      fare: parseFloat(row.fare),
+      status: row.status,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      driver: {
+        id: row.driverId,
+        name: row.driverName,
+        email: row.driverEmail,
+        phone: row.driverPhone,
+      },
+      vehicle: {
+        id: row.vehicleId,
+        plateNumber: row.vehiclePlate,
+        model: row.vehicleModel,
+        make: row.vehicleMake,
+      },
+    };
+  }
+
+  /**
+   * Complete or cancel an existing trip
+   */
+  static async updateTripStatus(id, { status, endTime, distance, fare }) {
+    const trip = await this.getTripById(id);
+
+    if (trip.status !== 'ACTIVE') {
+      throw new ConflictError(
+        `Cannot update status for Trip '${id}' because it is already marked as ${trip.status}`
+      );
+    }
+
+    const fields = ['status = ?'];
+    const values = [status];
+
+    // Determine final end time
+    const finalEndTime = endTime ? new Date(endTime) : new Date();
+    if (finalEndTime < new Date(trip.startTime)) {
+      throw new BadRequestError('Trip end time cannot be earlier than its start time');
+    }
+
+    fields.push('end_time = ?');
+    values.push(finalEndTime.toISOString().slice(0, 19).replace('T', ' '));
+
+    if (distance !== undefined) {
+      fields.push('distance = ?');
+      values.push(distance);
+    }
+
+    if (fare !== undefined) {
+      fields.push('fare = ?');
+      values.push(fare);
+    }
+
+    values.push(id);
+    await query(`UPDATE trips SET ${fields.join(', ')} WHERE id = ?`, values);
+
+    return this.getTripById(id);
+  }
+
+  /**
+   * Delete a trip record
+   */
+  static async deleteTrip(id) {
+    await this.getTripById(id);
+    await query('DELETE FROM trips WHERE id = ?', [id]);
+    return { message: `Trip with ID '${id}' deleted successfully` };
+  }
+}
