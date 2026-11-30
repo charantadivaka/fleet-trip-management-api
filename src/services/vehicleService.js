@@ -88,7 +88,7 @@ export class VehicleService {
        FROM vehicles v
        LEFT JOIN drivers d ON v.current_driver_id = d.id
        ${whereClause}
-       ORDER BY v.created_at DESC
+       ORDER BY v.created_at DESC, v.id ASC
        LIMIT ? OFFSET ?`,
       fetchParams
     );
