@@ -289,6 +289,96 @@ export class TripService {
   }
 
   /**
+   * Summary analytics endpoint:
+   * - Total trips
+   * - Total distance
+   * - Total fare
+   * - Average fare
+   * - Top 5 drivers by fare
+   */
+  static async getTripSummary({ startDate, endDate } = {}) {
+    const conditions = ["status = 'COMPLETED'"];
+    const params = [];
+
+    if (startDate) {
+      conditions.push('start_time >= ?');
+      params.push(new Date(startDate).toISOString().slice(0, 19).replace('T', ' '));
+    }
+    if (endDate) {
+      conditions.push('start_time <= ?');
+      params.push(new Date(endDate).toISOString().slice(0, 19).replace('T', ' '));
+    }
+
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
+
+    // 1. Overall Aggregations
+    const [overallRows] = await query(
+      `SELECT 
+         COUNT(*) AS totalTrips,
+         COALESCE(SUM(distance), 0.00) AS totalDistance,
+         COALESCE(SUM(fare), 0.00) AS totalFare,
+         COALESCE(AVG(fare), 0.00) AS averageFare
+       FROM trips
+       ${whereClause}`,
+      params
+    );
+
+    const overall = overallRows[0];
+
+    // 2. Top 5 Drivers by Fare Aggregation
+    const driverConditions = ["t.status = 'COMPLETED'"];
+    const driverParams = [];
+
+    if (startDate) {
+      driverConditions.push('t.start_time >= ?');
+      driverParams.push(new Date(startDate).toISOString().slice(0, 19).replace('T', ' '));
+    }
+    if (endDate) {
+      driverConditions.push('t.start_time <= ?');
+      driverParams.push(new Date(endDate).toISOString().slice(0, 19).replace('T', ' '));
+    }
+
+    const driverWhereClause = `WHERE ${driverConditions.join(' AND ')}`;
+
+    const [topDriverRows] = await query(
+      `SELECT 
+         d.id AS driverId,
+         d.name,
+         d.email,
+         d.phone,
+         COUNT(t.id) AS tripCount,
+         COALESCE(SUM(t.fare), 0.00) AS totalFare,
+         COALESCE(SUM(t.distance), 0.00) AS totalDistance
+       FROM drivers d
+       INNER JOIN trips t ON d.id = t.driver_id
+       ${driverWhereClause}
+       GROUP BY d.id, d.name, d.email, d.phone
+       ORDER BY totalFare DESC
+       LIMIT 5`,
+      driverParams
+    );
+
+    const topDriversByFare = topDriverRows.map((row, index) => ({
+      rank: index + 1,
+      driverId: row.driverId,
+      name: row.name,
+      email: row.email,
+      phone: row.phone,
+      tripCount: Number(row.tripCount),
+      totalFare: parseFloat(Number(row.totalFare).toFixed(2)),
+      totalDistance: parseFloat(Number(row.totalDistance).toFixed(2)),
+    }));
+
+    return {
+      totalTrips: Number(overall.totalTrips),
+      totalDistance: parseFloat(Number(overall.totalDistance).toFixed(2)),
+      totalFare: parseFloat(Number(overall.totalFare).toFixed(2)),
+      averageFare: parseFloat(Number(overall.averageFare).toFixed(2)),
+      topDriversByFare,
+    };
+  }
+
+  /**
    * Complete or cancel an existing trip
    */
   static async updateTripStatus(id, { status, endTime, distance, fare }) {

@@ -43,6 +43,19 @@ export class TripController {
     }
   }
 
+  static async getTripSummary(req, res, next) {
+    try {
+      const summary = await TripService.getTripSummary(req.query);
+      return successResponse(res, {
+        statusCode: 200,
+        message: 'Fleet trip summary retrieved successfully',
+        data: summary,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async updateTripStatus(req, res, next) {
     try {
       const updated = await TripService.updateTripStatus(req.params.id, req.body);

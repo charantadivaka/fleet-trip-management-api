@@ -47,6 +47,17 @@ export const tripQuerySchema = {
   }),
 };
 
+export const summaryQuerySchema = {
+  query: Joi.object({
+    startDate: Joi.date().iso().optional().messages({
+      'date.format': 'startDate must be a valid ISO 8601 date string',
+    }),
+    endDate: Joi.date().iso().optional().messages({
+      'date.format': 'endDate must be a valid ISO 8601 date string',
+    }),
+  }),
+};
+
 export const tripIdParamSchema = {
   params: Joi.object({
     id: Joi.string().trim().required().messages({

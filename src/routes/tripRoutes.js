@@ -5,14 +5,16 @@ import { validate } from '../middlewares/validate.js';
 import {
   createTripSchema,
   tripQuerySchema,
+  summaryQuerySchema,
   tripIdParamSchema,
   updateTripStatusSchema,
 } from '../validations/tripValidation.js';
 
 const router = Router();
 
-// Public Read Routes
+// Public Read Routes (Note: /summary MUST be registered before /:id)
 router.get('/', validate(tripQuerySchema), TripController.getTrips);
+router.get('/summary', validate(summaryQuerySchema), TripController.getTripSummary);
 router.get('/:id', validate(tripIdParamSchema), TripController.getTripById);
 
 // Protected Write Routes (requires JWT)
