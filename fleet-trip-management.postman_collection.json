@@ -1,0 +1,391 @@
+{
+  "info": {
+    "_postman_id": "fleet-trip-management-api",
+    "name": "Fleet Trip Management API",
+    "description": "Production-grade collection for testing the Fleet Trip Management API (Auth, Drivers, Vehicles, Trips, and Summary).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "jwt_token",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Health Check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/health",
+          "host": ["{{baseUrl}}"],
+          "path": ["health"]
+        }
+      }
+    },
+    {
+      "name": "2. Authentication",
+      "item": [
+        {
+          "name": "Login (Sets jwt_token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.token) {",
+                  "    pm.collectionVariables.set('jwt_token', json.data.token);",
+                  "    console.log('Saved jwt_token:', json.data.token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@fleet.com\",\n  \"password\": \"admin123\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Register Admin / Dispatcher",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"dispatcher@fleet.com\",\n  \"password\": \"securePass123\",\n  \"role\": \"DISPATCHER\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Drivers",
+      "item": [
+        {
+          "name": "List Drivers (Paginated)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/drivers?page=1&limit=10",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "drivers"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Driver by ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/drivers/drv-001",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "drivers", "drv-001"]
+            }
+          }
+        },
+        {
+          "name": "Create Driver (Auth)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Michael Scott\",\n  \"email\": \"michael.s@fleet.com\",\n  \"phone\": \"+1-555-0199\",\n  \"licenseNumber\": \"DL-PA-99999\",\n  \"status\": \"ACTIVE\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/drivers",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "drivers"]
+            }
+          }
+        },
+        {
+          "name": "Update Driver (Auth)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"+1-555-9988\",\n  \"status\": \"ACTIVE\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/drivers/drv-001",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "drivers", "drv-001"]
+            }
+          }
+        },
+        {
+          "name": "Delete Driver (Auth)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/drivers/drv-008",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "drivers", "drv-008"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Vehicles",
+      "item": [
+        {
+          "name": "List Vehicles (Paginated)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/vehicles?page=1&limit=10",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "vehicles"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Vehicle by ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/vehicles/veh-001",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "vehicles", "veh-001"]
+            }
+          }
+        },
+        {
+          "name": "Create Vehicle (Auth)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"plateNumber\": \"9ABC999\",\n  \"model\": \"Mach-E\",\n  \"make\": \"Ford\",\n  \"year\": 2024,\n  \"status\": \"AVAILABLE\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/vehicles",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "vehicles"]
+            }
+          }
+        },
+        {
+          "name": "Assign Vehicle to Driver (Auth)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"driverId\": \"drv-005\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/vehicles/veh-005/assign",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "vehicles", "veh-005", "assign"]
+            }
+          }
+        },
+        {
+          "name": "Unassign Vehicle (Auth)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/vehicles/veh-005/unassign",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "vehicles", "veh-005", "unassign"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Trips",
+      "item": [
+        {
+          "name": "List Trips with Dynamic Filters",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/trips?status=COMPLETED&minFare=100&page=1&limit=10",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "trips"],
+              "query": [
+                { "key": "status", "value": "COMPLETED" },
+                { "key": "minFare", "value": "100" },
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Trip by ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/trips/trp-001",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "trips", "trp-001"]
+            }
+          }
+        },
+        {
+          "name": "Create Active Trip (Auth)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": \"veh-004\",\n  \"driverId\": \"drv-004\",\n  \"startTime\": \"2026-11-30T10:00:00.000Z\",\n  \"distance\": 0,\n  \"fare\": 0,\n  \"status\": \"ACTIVE\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/trips",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "trips"]
+            }
+          }
+        },
+        {
+          "name": "Create Duplicate Active Trip (Expect 409 Conflict)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": \"veh-001\",\n  \"driverId\": \"drv-002\",\n  \"startTime\": \"2026-11-30T11:00:00.000Z\",\n  \"status\": \"ACTIVE\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/trips",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "trips"]
+            }
+          }
+        },
+        {
+          "name": "Complete Trip (Auth)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"COMPLETED\",\n  \"distance\": 18.5,\n  \"fare\": 65.0\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/trips/trp-010/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "trips", "trp-010", "status"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Summary Analytics",
+      "item": [
+        {
+          "name": "Get Summary (Totals & Top 5 Drivers)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/trips/summary",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "trips", "summary"]
+            }
+          }
+        },
+        {
+          "name": "Get Summary with Date Filter",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/trips/summary?startDate=2026-11-01&endDate=2026-11-30",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "trips", "summary"],
+              "query": [
+                { "key": "startDate", "value": "2026-11-01" },
+                { "key": "endDate", "value": "2026-11-30" }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
