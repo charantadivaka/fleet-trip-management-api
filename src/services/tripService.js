@@ -387,41 +387,65 @@ export class TripService {
   }
 
   /**
-   * Complete or cancel an existing trip
+   * Complete or cancel an existing trip and release its vehicle atomically
    */
   static async updateTripStatus(id, { status, endTime, distance, fare }) {
-    const trip = await this.getTripById(id);
+    const connection = await getConnection();
 
-    if (trip.status !== 'ACTIVE') {
-      throw new ConflictError(
-        `Cannot update status for Trip '${id}' because it is already marked as ${trip.status}`
+    try {
+      await connection.beginTransaction();
+
+      // 1. Lock trip row so concurrent status updates cannot race
+      const [tripRows] = await connection.execute(
+        'SELECT id, vehicle_id, driver_id, start_time, status FROM trips WHERE id = ? FOR UPDATE',
+        [id]
       );
+      if (tripRows.length === 0) {
+        throw new NotFoundError(`Trip with ID '${id}' was not found`);
+      }
+
+      const trip = tripRows[0];
+      if (trip.status !== 'ACTIVE') {
+        throw new ConflictError(
+          `Cannot update status for Trip '${id}' because it is already marked as ${trip.status}`
+        );
+      }
+
+      // 2. Validate and format final end time
+      const finalEndTime = endTime ? new Date(endTime) : new Date();
+      if (finalEndTime < new Date(trip.start_time)) {
+        throw new BadRequestError('Trip end time cannot be earlier than its start time');
+      }
+
+      const fields = ['status = ?', 'end_time = ?'];
+      const values = [status, finalEndTime.toISOString().slice(0, 19).replace('T', ' ')];
+
+      if (distance !== undefined) {
+        fields.push('distance = ?');
+        values.push(distance);
+      }
+
+      if (fare !== undefined) {
+        fields.push('fare = ?');
+        values.push(fare);
+      }
+
+      values.push(id);
+      await connection.execute(`UPDATE trips SET ${fields.join(', ')} WHERE id = ?`, values);
+
+      // 3. Release vehicle back to AVAILABLE (unless flagged for MAINTENANCE)
+      await connection.execute(
+        "UPDATE vehicles SET status = 'AVAILABLE', current_driver_id = NULL WHERE id = ? AND status != 'MAINTENANCE'",
+        [trip.vehicle_id]
+      );
+
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
-
-    const fields = ['status = ?'];
-    const values = [status];
-
-    // Determine final end time
-    const finalEndTime = endTime ? new Date(endTime) : new Date();
-    if (finalEndTime < new Date(trip.startTime)) {
-      throw new BadRequestError('Trip end time cannot be earlier than its start time');
-    }
-
-    fields.push('end_time = ?');
-    values.push(finalEndTime.toISOString().slice(0, 19).replace('T', ' '));
-
-    if (distance !== undefined) {
-      fields.push('distance = ?');
-      values.push(distance);
-    }
-
-    if (fare !== undefined) {
-      fields.push('fare = ?');
-      values.push(fare);
-    }
-
-    values.push(id);
-    await query(`UPDATE trips SET ${fields.join(', ')} WHERE id = ?`, values);
 
     return this.getTripById(id);
   }

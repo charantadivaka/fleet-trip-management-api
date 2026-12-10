@@ -278,13 +278,28 @@ describe('TripService — Unit Tests', () => {
   });
 
   describe('updateTripStatus', () => {
+    it('should throw NotFoundError and roll back if trip does not exist', async () => {
+      mockExecute.mockResolvedValueOnce([[]]);
+
+      await expect(
+        TripService.updateTripStatus('trp-missing', { status: 'COMPLETED' })
+      ).rejects.toThrow(NotFoundError);
+
+      expect(mockBeginTransaction).toHaveBeenCalled();
+      expect(mockRollback).toHaveBeenCalled();
+      expect(mockRelease).toHaveBeenCalled();
+      expect(mockCommit).not.toHaveBeenCalled();
+    });
+
     it('should reject status update if trip is already COMPLETED', async () => {
-      mockQuery.mockResolvedValueOnce([
+      mockExecute.mockResolvedValueOnce([
         [
           {
             id: 'trp-done',
+            vehicle_id: 'veh-001',
+            driver_id: 'drv-001',
             status: 'COMPLETED',
-            startTime: new Date(),
+            start_time: new Date('2026-11-28T10:00:00.000Z'),
           },
         ],
       ]);
@@ -292,6 +307,90 @@ describe('TripService — Unit Tests', () => {
       await expect(
         TripService.updateTripStatus('trp-done', { status: 'CANCELLED' })
       ).rejects.toThrow(ConflictError);
+
+      expect(mockRollback).toHaveBeenCalled();
+      expect(mockRelease).toHaveBeenCalled();
+      expect(mockCommit).not.toHaveBeenCalled();
     });
+
+    it('should throw BadRequestError if endTime is earlier than start_time', async () => {
+      mockExecute.mockResolvedValueOnce([
+        [
+          {
+            id: 'trp-active',
+            vehicle_id: 'veh-001',
+            driver_id: 'drv-001',
+            status: 'ACTIVE',
+            start_time: '2026-11-28T12:00:00.000Z',
+          },
+        ],
+      ]);
+
+      await expect(
+        TripService.updateTripStatus('trp-active', {
+          status: 'COMPLETED',
+          endTime: '2026-11-28T10:00:00.000Z',
+        })
+      ).rejects.toThrow(BadRequestError);
+
+      expect(mockRollback).toHaveBeenCalled();
+      expect(mockRelease).toHaveBeenCalled();
+    });
+
+    it.each(['COMPLETED', 'CANCELLED'])(
+      'should mark ACTIVE trip as %s, release vehicle back to AVAILABLE, and commit',
+      async (targetStatus) => {
+        mockExecute.mockResolvedValueOnce([
+          [
+            {
+              id: 'trp-active',
+              vehicle_id: 'veh-001',
+              driver_id: 'drv-001',
+              status: 'ACTIVE',
+              start_time: '2026-11-28T10:00:00.000Z',
+            },
+          ],
+        ]);
+        mockExecute.mockResolvedValueOnce([{ affectedRows: 1 }]);
+        mockExecute.mockResolvedValueOnce([{ affectedRows: 1 }]);
+
+        mockQuery.mockResolvedValueOnce([
+          [
+            {
+              id: 'trp-active',
+              vehicleId: 'veh-001',
+              driverId: 'drv-001',
+              startTime: '2026-11-28 10:00:00',
+              endTime: '2026-11-28 11:30:00',
+              distance: '30.00',
+              fare: '75.00',
+              status: targetStatus,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+              driverName: 'Alex Johnson',
+              driverEmail: 'alex@fleet.com',
+              driverPhone: '555-0101',
+              vehiclePlate: '7XYZ101',
+              vehicleModel: 'Model 3',
+              vehicleMake: 'Tesla',
+            },
+          ],
+        ]);
+
+        const updated = await TripService.updateTripStatus('trp-active', {
+          status: targetStatus,
+          endTime: '2026-11-28T11:30:00.000Z',
+          distance: 30,
+          fare: 75,
+        });
+
+        expect(mockExecute.mock.calls[0][0]).toMatch(/FROM trips WHERE id = \? FOR UPDATE/i);
+        expect(mockExecute.mock.calls[2][0]).toMatch(/UPDATE vehicles SET status = 'AVAILABLE', current_driver_id = NULL/i);
+        expect(mockExecute.mock.calls[2][1]).toEqual(['veh-001']);
+        expect(mockCommit).toHaveBeenCalled();
+        expect(mockRelease).toHaveBeenCalled();
+        expect(updated.status).toBe(targetStatus);
+      }
+    );
   });
 });
