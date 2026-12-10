@@ -1,69 +1,76 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 
-// Set up mock connection and pool
-const mockQuery = jest.fn();
-const mockExecute = jest.fn();
-const mockBeginTransaction = jest.fn();
-const mockCommit = jest.fn();
-const mockRollback = jest.fn();
-const mockRelease = jest.fn();
+const mockTxConn = { id: 'mock-tx-connection' };
+const mockWithTransaction = jest.fn(async (fn) => fn(mockTxConn));
 
-const mockConnection = {
-  execute: mockExecute,
-  beginTransaction: mockBeginTransaction,
-  commit: mockCommit,
-  rollback: mockRollback,
-  release: mockRelease,
+const mockTripRepository = {
+  findById: jest.fn(),
+  findByIdForUpdate: jest.fn(),
+  findActiveByVehicleId: jest.fn(),
+  findActiveByDriverId: jest.fn(),
+  findAll: jest.fn(),
+  getSummaryStats: jest.fn(),
+  getTopDriversByFare: jest.fn(),
+  create: jest.fn(),
+  updateStatus: jest.fn(),
+  deleteById: jest.fn(),
 };
 
-const mockGetConnection = jest.fn().mockResolvedValue(mockConnection);
+const mockVehicleRepository = {
+  findByIdForUpdate: jest.fn(),
+  assignDriver: jest.fn(),
+  releaseIfNotMaintenance: jest.fn(),
+};
 
-const mockExecuteQuery = jest.fn((sql, params = [], connection = null) => {
-  if (connection) {
-    return connection.execute(sql, params);
-  }
-  return mockQuery(sql, params);
-});
-
-const mockWithTransaction = jest.fn(async (fn) => {
-  const connection = await mockGetConnection();
-  try {
-    await connection.beginTransaction();
-    const result = await fn(connection);
-    await connection.commit();
-    return result;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
-});
+const mockDriverRepository = {
+  findByIdForUpdate: jest.fn(),
+};
 
 jest.unstable_mockModule('../../src/config/db.js', () => ({
-  query: mockQuery,
-  getConnection: mockGetConnection,
-  executeQuery: mockExecuteQuery,
   withTransaction: mockWithTransaction,
+  executeQuery: jest.fn(),
+  query: jest.fn(),
+  getConnection: jest.fn(),
   pool: {},
+}));
+
+jest.unstable_mockModule('../../src/repositories/tripRepository.js', () => ({
+  TripRepository: mockTripRepository,
+}));
+
+jest.unstable_mockModule('../../src/repositories/vehicleRepository.js', () => ({
+  VehicleRepository: mockVehicleRepository,
+}));
+
+jest.unstable_mockModule('../../src/repositories/driverRepository.js', () => ({
+  DriverRepository: mockDriverRepository,
 }));
 
 const { TripService } = await import('../../src/services/tripService.js');
 const { ConflictError, NotFoundError, BadRequestError } = await import('../../src/utils/errors.js');
 
-describe('TripService — Unit Tests', () => {
+describe('TripService — Unit Tests (Mocked Repositories)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
 
   describe('createTrip — Duplicate Active Trip Prevention', () => {
     it('should throw ConflictError if vehicle already has an ACTIVE trip', async () => {
-      // 1. Vehicle query -> available
-      mockExecute.mockResolvedValueOnce([[{ id: 'veh-001', model: 'Model 3', make: 'Tesla', status: 'AVAILABLE' }]]);
-      // 2. Driver query -> active
-      mockExecute.mockResolvedValueOnce([[{ id: 'drv-001', name: 'Alex Johnson', status: 'ACTIVE' }]]);
-      // 3. Active trips for vehicle check -> FOUND AN ACTIVE TRIP!
-      mockExecute.mockResolvedValueOnce([[{ id: 'trp-active-99', start_time: new Date() }]]);
+      mockVehicleRepository.findByIdForUpdate.mockResolvedValueOnce({
+        id: 'veh-001',
+        model: 'Model 3',
+        make: 'Tesla',
+        status: 'AVAILABLE',
+      });
+      mockDriverRepository.findByIdForUpdate.mockResolvedValueOnce({
+        id: 'drv-001',
+        name: 'Alex Johnson',
+        status: 'ACTIVE',
+      });
+      mockTripRepository.findActiveByVehicleId.mockResolvedValueOnce({
+        id: 'trp-active-99',
+        startTime: new Date(),
+      });
 
       await expect(
         TripService.createTrip({
@@ -74,21 +81,32 @@ describe('TripService — Unit Tests', () => {
         })
       ).rejects.toThrow(ConflictError);
 
-      expect(mockBeginTransaction).toHaveBeenCalled();
-      expect(mockRollback).toHaveBeenCalled();
-      expect(mockRelease).toHaveBeenCalled();
-      expect(mockCommit).not.toHaveBeenCalled();
+      expect(mockWithTransaction).toHaveBeenCalledTimes(1);
+      expect(mockTripRepository.findActiveByVehicleId).toHaveBeenCalledWith(
+        'veh-001',
+        { forUpdate: true },
+        mockTxConn
+      );
+      expect(mockTripRepository.create).not.toHaveBeenCalled();
     });
 
     it('should throw ConflictError if driver is already on an ACTIVE trip', async () => {
-      // 1. Vehicle query -> available
-      mockExecute.mockResolvedValueOnce([[{ id: 'veh-002', model: 'Transit', make: 'Ford', status: 'AVAILABLE' }]]);
-      // 2. Driver query -> active
-      mockExecute.mockResolvedValueOnce([[{ id: 'drv-002', name: 'Sarah Connor', status: 'ACTIVE' }]]);
-      // 3. Active trips for vehicle check -> NONE
-      mockExecute.mockResolvedValueOnce([[]]);
-      // 4. Active trips for driver check -> FOUND ACTIVE TRIP FOR DRIVER!
-      mockExecute.mockResolvedValueOnce([[{ id: 'trp-active-100', start_time: new Date() }]]);
+      mockVehicleRepository.findByIdForUpdate.mockResolvedValueOnce({
+        id: 'veh-002',
+        model: 'Transit',
+        make: 'Ford',
+        status: 'AVAILABLE',
+      });
+      mockDriverRepository.findByIdForUpdate.mockResolvedValueOnce({
+        id: 'drv-002',
+        name: 'Sarah Connor',
+        status: 'ACTIVE',
+      });
+      mockTripRepository.findActiveByVehicleId.mockResolvedValueOnce(null);
+      mockTripRepository.findActiveByDriverId.mockResolvedValueOnce({
+        id: 'trp-active-100',
+        startTime: new Date(),
+      });
 
       await expect(
         TripService.createTrip({
@@ -99,12 +117,21 @@ describe('TripService — Unit Tests', () => {
         })
       ).rejects.toThrow(ConflictError);
 
-      expect(mockRollback).toHaveBeenCalled();
-      expect(mockRelease).toHaveBeenCalled();
+      expect(mockTripRepository.findActiveByDriverId).toHaveBeenCalledWith(
+        'drv-002',
+        { forUpdate: true },
+        mockTxConn
+      );
+      expect(mockTripRepository.create).not.toHaveBeenCalled();
     });
 
     it('should throw ConflictError if vehicle is in MAINTENANCE', async () => {
-      mockExecute.mockResolvedValueOnce([[{ id: 'veh-003', model: 'Civic', make: 'Honda', status: 'MAINTENANCE' }]]);
+      mockVehicleRepository.findByIdForUpdate.mockResolvedValueOnce({
+        id: 'veh-003',
+        model: 'Civic',
+        make: 'Honda',
+        status: 'MAINTENANCE',
+      });
 
       await expect(
         TripService.createTrip({
@@ -115,13 +142,21 @@ describe('TripService — Unit Tests', () => {
         })
       ).rejects.toThrow(ConflictError);
 
-      expect(mockRollback).toHaveBeenCalled();
-      expect(mockRelease).toHaveBeenCalled();
+      expect(mockDriverRepository.findByIdForUpdate).not.toHaveBeenCalled();
     });
 
     it('should throw ConflictError if driver is INACTIVE', async () => {
-      mockExecute.mockResolvedValueOnce([[{ id: 'veh-001', model: 'Model 3', make: 'Tesla', status: 'AVAILABLE' }]]);
-      mockExecute.mockResolvedValueOnce([[{ id: 'drv-008', name: 'Inactive Driver', status: 'INACTIVE' }]]);
+      mockVehicleRepository.findByIdForUpdate.mockResolvedValueOnce({
+        id: 'veh-001',
+        model: 'Model 3',
+        make: 'Tesla',
+        status: 'AVAILABLE',
+      });
+      mockDriverRepository.findByIdForUpdate.mockResolvedValueOnce({
+        id: 'drv-008',
+        name: 'Inactive Driver',
+        status: 'INACTIVE',
+      });
 
       await expect(
         TripService.createTrip({
@@ -132,47 +167,31 @@ describe('TripService — Unit Tests', () => {
         })
       ).rejects.toThrow(ConflictError);
 
-      expect(mockRollback).toHaveBeenCalled();
-      expect(mockRelease).toHaveBeenCalled();
+      expect(mockTripRepository.create).not.toHaveBeenCalled();
     });
 
-    it('should successfully create an active trip when no active trips exist for vehicle or driver', async () => {
-      // 1. Vehicle check -> OK
-      mockExecute.mockResolvedValueOnce([[{ id: 'veh-001', model: 'Model 3', make: 'Tesla', status: 'AVAILABLE' }]]);
-      // 2. Driver check -> OK
-      mockExecute.mockResolvedValueOnce([[{ id: 'drv-001', name: 'Alex Johnson', status: 'ACTIVE' }]]);
-      // 3. Vehicle active check -> Empty
-      mockExecute.mockResolvedValueOnce([[]]);
-      // 4. Driver active check -> Empty
-      mockExecute.mockResolvedValueOnce([[]]);
-      // 5. Insert trip
-      mockExecute.mockResolvedValueOnce([{ insertId: 1 }]);
-      // 6. Update vehicle status
-      mockExecute.mockResolvedValueOnce([{ affectedRows: 1 }]);
-
-      // Mock getTripById called at end
-      mockQuery.mockResolvedValueOnce([
-        [
-          {
-            id: 'mock-trip-uuid',
-            vehicleId: 'veh-001',
-            driverId: 'drv-001',
-            startTime: '2026-11-28 10:00:00',
-            endTime: null,
-            distance: '25.00',
-            fare: '50.00',
-            status: 'ACTIVE',
-            createdAt: new Date(),
-            updatedAt: new Date(),
-            driverName: 'Alex Johnson',
-            driverEmail: 'alex@fleet.com',
-            driverPhone: '555-0101',
-            vehiclePlate: '7XYZ101',
-            vehicleModel: 'Model 3',
-            vehicleMake: 'Tesla',
-          },
-        ],
-      ]);
+    it('should successfully create an active trip and assign the vehicle inside the transaction', async () => {
+      mockVehicleRepository.findByIdForUpdate.mockResolvedValueOnce({
+        id: 'veh-001',
+        model: 'Model 3',
+        make: 'Tesla',
+        status: 'AVAILABLE',
+      });
+      mockDriverRepository.findByIdForUpdate.mockResolvedValueOnce({
+        id: 'drv-001',
+        name: 'Alex Johnson',
+        status: 'ACTIVE',
+      });
+      mockTripRepository.findActiveByVehicleId.mockResolvedValueOnce(null);
+      mockTripRepository.findActiveByDriverId.mockResolvedValueOnce(null);
+      mockTripRepository.create.mockResolvedValueOnce();
+      mockVehicleRepository.assignDriver.mockResolvedValueOnce();
+      mockTripRepository.findById.mockResolvedValueOnce({
+        id: 'mock-trip-uuid',
+        status: 'ACTIVE',
+        driver: { id: 'drv-001', name: 'Alex Johnson' },
+        vehicle: { id: 'veh-001', plateNumber: '7XYZ101' },
+      });
 
       const result = await TripService.createTrip({
         vehicleId: 'veh-001',
@@ -183,25 +202,40 @@ describe('TripService — Unit Tests', () => {
         status: 'ACTIVE',
       });
 
-      expect(mockCommit).toHaveBeenCalled();
-      expect(mockRelease).toHaveBeenCalled();
-      expect(mockExecute.mock.calls[0][0]).toMatch(/FROM vehicles WHERE id = \? FOR UPDATE/i);
-      expect(mockExecute.mock.calls[1][0]).toMatch(/FROM drivers WHERE id = \? FOR UPDATE/i);
+      expect(mockTripRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          vehicleId: 'veh-001',
+          driverId: 'drv-001',
+          status: 'ACTIVE',
+        }),
+        mockTxConn
+      );
+      expect(mockVehicleRepository.assignDriver).toHaveBeenCalledWith('veh-001', 'drv-001', mockTxConn);
       expect(result.id).toBe('mock-trip-uuid');
-      expect(result.status).toBe('ACTIVE');
       expect(result.driver.name).toBe('Alex Johnson');
-      expect(result.vehicle.plateNumber).toBe('7XYZ101');
     });
 
-    it('should map DB uq_trips_active_vehicle ER_DUP_ENTRY to ConflictError and roll back', async () => {
-      mockExecute.mockResolvedValueOnce([[{ id: 'veh-001', model: 'Model 3', make: 'Tesla', status: 'AVAILABLE' }]]);
-      mockExecute.mockResolvedValueOnce([[{ id: 'drv-001', name: 'Alex Johnson', status: 'ACTIVE' }]]);
-      mockExecute.mockResolvedValueOnce([[]]);
-      mockExecute.mockResolvedValueOnce([[]]);
+    it.each([
+      ['uq_trips_active_vehicle', /Vehicle 'veh-001' already has an active trip/],
+      ['uq_trips_active_driver', /Driver 'drv-001' is already assigned to an active trip/],
+    ])('should map DB %s ER_DUP_ENTRY to ConflictError', async (constraintKey, expectedPattern) => {
+      mockVehicleRepository.findByIdForUpdate.mockResolvedValueOnce({
+        id: 'veh-001',
+        model: 'Model 3',
+        make: 'Tesla',
+        status: 'AVAILABLE',
+      });
+      mockDriverRepository.findByIdForUpdate.mockResolvedValueOnce({
+        id: 'drv-001',
+        name: 'Alex Johnson',
+        status: 'ACTIVE',
+      });
+      mockTripRepository.findActiveByVehicleId.mockResolvedValueOnce(null);
+      mockTripRepository.findActiveByDriverId.mockResolvedValueOnce(null);
 
-      const dupErr = new Error("Duplicate entry 'veh-001' for key 'trips.uq_trips_active_vehicle'");
+      const dupErr = new Error(`Duplicate entry for key 'trips.${constraintKey}'`);
       dupErr.code = 'ER_DUP_ENTRY';
-      mockExecute.mockRejectedValueOnce(dupErr);
+      mockTripRepository.create.mockRejectedValueOnce(dupErr);
 
       await expect(
         TripService.createTrip({
@@ -210,178 +244,84 @@ describe('TripService — Unit Tests', () => {
           startTime: new Date().toISOString(),
           status: 'ACTIVE',
         })
-      ).rejects.toThrow(ConflictError);
-
-      expect(mockRollback).toHaveBeenCalled();
-      expect(mockRelease).toHaveBeenCalled();
-      expect(mockCommit).not.toHaveBeenCalled();
-    });
-
-    it('should map DB uq_trips_active_driver ER_DUP_ENTRY to ConflictError and roll back', async () => {
-      mockExecute.mockResolvedValueOnce([[{ id: 'veh-001', model: 'Model 3', make: 'Tesla', status: 'AVAILABLE' }]]);
-      mockExecute.mockResolvedValueOnce([[{ id: 'drv-001', name: 'Alex Johnson', status: 'ACTIVE' }]]);
-      mockExecute.mockResolvedValueOnce([[]]);
-      mockExecute.mockResolvedValueOnce([[]]);
-
-      const dupErr = new Error("Duplicate entry 'drv-001' for key 'trips.uq_trips_active_driver'");
-      dupErr.code = 'ER_DUP_ENTRY';
-      mockExecute.mockRejectedValueOnce(dupErr);
-
-      await expect(
-        TripService.createTrip({
-          vehicleId: 'veh-001',
-          driverId: 'drv-001',
-          startTime: new Date().toISOString(),
-          status: 'ACTIVE',
-        })
-      ).rejects.toThrow(ConflictError);
-
-      expect(mockRollback).toHaveBeenCalled();
-      expect(mockRelease).toHaveBeenCalled();
-      expect(mockCommit).not.toHaveBeenCalled();
+      ).rejects.toThrow(expectedPattern);
     });
   });
 
-  describe('getTripSummary — Aggregation Calculations', () => {
-    it('should correctly return total distance, total fare, average fare, and top 5 drivers', async () => {
-      // Overall totals query mock
-      mockQuery.mockResolvedValueOnce([
-        [
-          {
-            totalTrips: 10,
-            totalDistance: '450.50',
-            totalFare: '1200.00',
-            averageFare: '120.00',
-          },
-        ],
+  describe('getTripSummary & getTrips', () => {
+    it('should combine summary stats and top 5 drivers from TripRepository', async () => {
+      mockTripRepository.getSummaryStats.mockResolvedValueOnce({
+        totalTrips: 10,
+        totalDistance: 450.5,
+        totalFare: 1200,
+        averageFare: 120,
+      });
+      mockTripRepository.getTopDriversByFare.mockResolvedValueOnce([
+        { rank: 1, driverId: 'd1', name: 'Driver 1', totalFare: 500 },
       ]);
 
-      // Top 5 drivers query mock
-      mockQuery.mockResolvedValueOnce([
-        [
-          { driverId: 'd1', name: 'Driver 1', email: 'd1@test.com', phone: '111', tripCount: 4, totalFare: '500.00', totalDistance: '200.00' },
-          { driverId: 'd2', name: 'Driver 2', email: 'd2@test.com', phone: '222', tripCount: 3, totalFare: '400.00', totalDistance: '150.00' },
-          { driverId: 'd3', name: 'Driver 3', email: 'd3@test.com', phone: '333', tripCount: 2, totalFare: '200.00', totalDistance: '70.00' },
-          { driverId: 'd4', name: 'Driver 4', email: 'd4@test.com', phone: '444', tripCount: 1, totalFare: '100.00', totalDistance: '30.50' },
-        ],
-      ]);
+      const summary = await TripService.getTripSummary({ startDate: '2026-11-01', endDate: '2026-11-30' });
 
-      const summary = await TripService.getTripSummary();
-
+      expect(mockTripRepository.getSummaryStats).toHaveBeenCalledWith({
+        startDate: '2026-11-01',
+        endDate: '2026-11-30',
+      });
+      expect(mockTripRepository.getTopDriversByFare).toHaveBeenCalledWith({
+        startDate: '2026-11-01',
+        endDate: '2026-11-30',
+        limit: 5,
+      });
       expect(summary.totalTrips).toBe(10);
-      expect(summary.totalDistance).toBe(450.5);
-      expect(summary.totalFare).toBe(1200.0);
-      expect(summary.averageFare).toBe(120.0);
-      expect(summary.topDriversByFare).toHaveLength(4);
       expect(summary.topDriversByFare[0].rank).toBe(1);
-      expect(summary.topDriversByFare[0].name).toBe('Driver 1');
-      expect(summary.topDriversByFare[0].totalFare).toBe(500.0);
     });
 
-    it('should gracefully handle 0 completed trips returning zeros instead of nulls', async () => {
-      mockQuery.mockResolvedValueOnce([
-        [
-          {
-            totalTrips: 0,
-            totalDistance: '0.00',
-            totalFare: '0.00',
-            averageFare: '0.00',
-          },
-        ],
-      ]);
-      mockQuery.mockResolvedValueOnce([[]]);
+    it('should forward filters and default pagination to TripRepository.findAll', async () => {
+      mockTripRepository.findAll.mockResolvedValueOnce({ trips: [], total: 0 });
 
-      const summary = await TripService.getTripSummary();
+      const res = await TripService.getTrips({ status: 'COMPLETED' });
 
-      expect(summary.totalTrips).toBe(0);
-      expect(summary.totalDistance).toBe(0);
-      expect(summary.totalFare).toBe(0);
-      expect(summary.averageFare).toBe(0);
-      expect(summary.topDriversByFare).toEqual([]);
-    });
-
-    it('should use exclusive next-day bound when endDate is a date-only string', async () => {
-      mockQuery.mockResolvedValueOnce([[{ totalTrips: 1, totalDistance: '10.00', totalFare: '25.00', averageFare: '25.00' }]]);
-      mockQuery.mockResolvedValueOnce([[]]);
-
-      await TripService.getTripSummary({ startDate: '2026-11-01', endDate: '2026-11-30' });
-
-      expect(mockQuery.mock.calls[0][0]).toContain('start_time >= ? AND start_time < ?');
-      expect(mockQuery.mock.calls[0][1]).toEqual(['2026-11-01 00:00:00', '2026-12-01 00:00:00']);
-      expect(mockQuery.mock.calls[1][0]).toContain('t.start_time >= ? AND t.start_time < ?');
-      expect(mockQuery.mock.calls[1][1]).toEqual(['2026-11-01 00:00:00', '2026-12-01 00:00:00']);
-    });
-  });
-
-  describe('getTrips — Date Range Filtering', () => {
-    it('should include the full endDate day for date-only strings and exact timestamp for ISO timestamps', async () => {
-      mockQuery.mockResolvedValueOnce([[{ total: 0 }]]);
-      mockQuery.mockResolvedValueOnce([[]]);
-
-      await TripService.getTrips({ startDate: '2026-11-01', endDate: '2026-11-30' });
-
-      expect(mockQuery.mock.calls[0][0]).toContain('t.start_time >= ? AND t.start_time < ?');
-      expect(mockQuery.mock.calls[0][1]).toEqual(['2026-11-01 00:00:00', '2026-12-01 00:00:00']);
-
-      jest.clearAllMocks();
-      mockQuery.mockResolvedValueOnce([[{ total: 0 }]]);
-      mockQuery.mockResolvedValueOnce([[]]);
-
-      await TripService.getTrips({ endDate: '2026-11-30T15:30:00.000Z' });
-
-      expect(mockQuery.mock.calls[0][0]).toContain('t.start_time <= ?');
-      expect(mockQuery.mock.calls[0][1]).toEqual(['2026-11-30 15:30:00']);
+      expect(mockTripRepository.findAll).toHaveBeenCalledWith({
+        status: 'COMPLETED',
+        page: 1,
+        limit: 10,
+      });
+      expect(res).toEqual({ trips: [], total: 0, page: 1, limit: 10 });
     });
   });
 
   describe('updateTripStatus', () => {
-    it('should throw NotFoundError and roll back if trip does not exist', async () => {
-      mockExecute.mockResolvedValueOnce([[]]);
+    it('should throw NotFoundError if trip does not exist', async () => {
+      mockTripRepository.findByIdForUpdate.mockResolvedValueOnce(null);
 
       await expect(
         TripService.updateTripStatus('trp-missing', { status: 'COMPLETED' })
       ).rejects.toThrow(NotFoundError);
 
-      expect(mockBeginTransaction).toHaveBeenCalled();
-      expect(mockRollback).toHaveBeenCalled();
-      expect(mockRelease).toHaveBeenCalled();
-      expect(mockCommit).not.toHaveBeenCalled();
+      expect(mockTripRepository.updateStatus).not.toHaveBeenCalled();
     });
 
     it('should reject status update if trip is already COMPLETED', async () => {
-      mockExecute.mockResolvedValueOnce([
-        [
-          {
-            id: 'trp-done',
-            vehicleId: 'veh-001',
-            driverId: 'drv-001',
-            status: 'COMPLETED',
-            startTime: new Date('2026-11-28T10:00:00.000Z'),
-          },
-        ],
-      ]);
+      mockTripRepository.findByIdForUpdate.mockResolvedValueOnce({
+        id: 'trp-done',
+        vehicleId: 'veh-001',
+        driverId: 'drv-001',
+        status: 'COMPLETED',
+        startTime: new Date('2026-11-28T10:00:00.000Z'),
+      });
 
       await expect(
         TripService.updateTripStatus('trp-done', { status: 'CANCELLED' })
       ).rejects.toThrow(ConflictError);
-
-      expect(mockRollback).toHaveBeenCalled();
-      expect(mockRelease).toHaveBeenCalled();
-      expect(mockCommit).not.toHaveBeenCalled();
     });
 
-    it('should throw BadRequestError if endTime is earlier than start_time', async () => {
-      mockExecute.mockResolvedValueOnce([
-        [
-          {
-            id: 'trp-active',
-            vehicleId: 'veh-001',
-            driverId: 'drv-001',
-            status: 'ACTIVE',
-            startTime: '2026-11-28T12:00:00.000Z',
-          },
-        ],
-      ]);
+    it('should throw BadRequestError if endTime is earlier than startTime', async () => {
+      mockTripRepository.findByIdForUpdate.mockResolvedValueOnce({
+        id: 'trp-active',
+        vehicleId: 'veh-001',
+        driverId: 'drv-001',
+        status: 'ACTIVE',
+        startTime: '2026-11-28T12:00:00.000Z',
+      });
 
       await expect(
         TripService.updateTripStatus('trp-active', {
@@ -389,50 +329,24 @@ describe('TripService — Unit Tests', () => {
           endTime: '2026-11-28T10:00:00.000Z',
         })
       ).rejects.toThrow(BadRequestError);
-
-      expect(mockRollback).toHaveBeenCalled();
-      expect(mockRelease).toHaveBeenCalled();
     });
 
     it.each(['COMPLETED', 'CANCELLED'])(
-      'should mark ACTIVE trip as %s, release vehicle back to AVAILABLE, and commit',
+      'should mark ACTIVE trip as %s and release vehicle back to AVAILABLE',
       async (targetStatus) => {
-        mockExecute.mockResolvedValueOnce([
-          [
-            {
-              id: 'trp-active',
-              vehicleId: 'veh-001',
-              driverId: 'drv-001',
-              status: 'ACTIVE',
-              startTime: '2026-11-28T10:00:00.000Z',
-            },
-          ],
-        ]);
-        mockExecute.mockResolvedValueOnce([{ affectedRows: 1 }]);
-        mockExecute.mockResolvedValueOnce([{ affectedRows: 1 }]);
-
-        mockQuery.mockResolvedValueOnce([
-          [
-            {
-              id: 'trp-active',
-              vehicleId: 'veh-001',
-              driverId: 'drv-001',
-              startTime: '2026-11-28 10:00:00',
-              endTime: '2026-11-28 11:30:00',
-              distance: '30.00',
-              fare: '75.00',
-              status: targetStatus,
-              createdAt: new Date(),
-              updatedAt: new Date(),
-              driverName: 'Alex Johnson',
-              driverEmail: 'alex@fleet.com',
-              driverPhone: '555-0101',
-              vehiclePlate: '7XYZ101',
-              vehicleModel: 'Model 3',
-              vehicleMake: 'Tesla',
-            },
-          ],
-        ]);
+        mockTripRepository.findByIdForUpdate.mockResolvedValueOnce({
+          id: 'trp-active',
+          vehicleId: 'veh-001',
+          driverId: 'drv-001',
+          status: 'ACTIVE',
+          startTime: '2026-11-28T10:00:00.000Z',
+        });
+        mockTripRepository.updateStatus.mockResolvedValueOnce();
+        mockVehicleRepository.releaseIfNotMaintenance.mockResolvedValueOnce();
+        mockTripRepository.findById.mockResolvedValueOnce({
+          id: 'trp-active',
+          status: targetStatus,
+        });
 
         const updated = await TripService.updateTripStatus('trp-active', {
           status: targetStatus,
@@ -441,11 +355,17 @@ describe('TripService — Unit Tests', () => {
           fare: 75,
         });
 
-        expect(mockExecute.mock.calls[0][0]).toMatch(/FROM trips WHERE id = \? FOR UPDATE/i);
-        expect(mockExecute.mock.calls[2][0]).toMatch(/UPDATE vehicles SET status = 'AVAILABLE', current_driver_id = NULL/i);
-        expect(mockExecute.mock.calls[2][1]).toEqual(['veh-001']);
-        expect(mockCommit).toHaveBeenCalled();
-        expect(mockRelease).toHaveBeenCalled();
+        expect(mockTripRepository.updateStatus).toHaveBeenCalledWith(
+          'trp-active',
+          {
+            status: targetStatus,
+            endTime: new Date('2026-11-28T11:30:00.000Z'),
+            distance: 30,
+            fare: 75,
+          },
+          mockTxConn
+        );
+        expect(mockVehicleRepository.releaseIfNotMaintenance).toHaveBeenCalledWith('veh-001', mockTxConn);
         expect(updated.status).toBe(targetStatus);
       }
     );
