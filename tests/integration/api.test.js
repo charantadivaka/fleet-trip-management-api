@@ -19,9 +19,33 @@ const mockConnection = {
 
 const mockGetConnection = jest.fn().mockResolvedValue(mockConnection);
 
+const mockExecuteQuery = jest.fn((sql, params = [], connection = null) => {
+  if (connection) {
+    return connection.execute(sql, params);
+  }
+  return mockQuery(sql, params);
+});
+
+const mockWithTransaction = jest.fn(async (fn) => {
+  const connection = await mockGetConnection();
+  try {
+    await connection.beginTransaction();
+    const result = await fn(connection);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+});
+
 jest.unstable_mockModule('../../src/config/db.js', () => ({
   query: mockQuery,
   getConnection: mockGetConnection,
+  executeQuery: mockExecuteQuery,
+  withTransaction: mockWithTransaction,
   testConnection: jest.fn().mockResolvedValue(true),
   closePool: jest.fn().mockResolvedValue(),
   pool: {},
