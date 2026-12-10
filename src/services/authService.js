@@ -7,9 +7,11 @@ import { ConflictError, UnauthorizedError } from '../utils/errors.js';
 
 export class AuthService {
   /**
-   * Registers a new user account
+   * Registers a new user account (always assigned DISPATCHER role)
    */
-  static async register({ email, password, role = 'ADMIN' }) {
+  static async register({ email, password }) {
+    const role = 'DISPATCHER';
+
     // 1. Check if user with this email already exists
     const [existing] = await query('SELECT id FROM users WHERE email = ?', [email]);
     if (existing.length > 0) {

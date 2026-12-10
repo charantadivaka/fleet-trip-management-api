@@ -10,7 +10,9 @@ export const registerSchema = {
       'string.min': 'Password must be at least 6 characters long',
       'any.required': 'Password is required',
     }),
-    role: Joi.string().valid('ADMIN', 'DISPATCHER').default('ADMIN'),
+    role: Joi.string().valid('DISPATCHER').default('DISPATCHER').messages({
+      'any.only': 'Public registration only supports DISPATCHER role',
+    }),
   }),
 };
 

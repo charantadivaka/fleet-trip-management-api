@@ -1,12 +1,13 @@
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
 import jwt from 'jsonwebtoken';
 import Joi from 'joi';
-import { authenticate } from '../../src/middlewares/authMiddleware.js';
+import { authenticate, requireRole } from '../../src/middlewares/authMiddleware.js';
 import { validate } from '../../src/middlewares/validate.js';
 import { errorHandler } from '../../src/middlewares/errorHandler.js';
 import { tripQuerySchema } from '../../src/validations/tripValidation.js';
+import { registerSchema } from '../../src/validations/authValidation.js';
 import { env } from '../../src/config/env.js';
-import { AppError, UnauthorizedError, ValidationError } from '../../src/utils/errors.js';
+import { AppError, ForbiddenError, UnauthorizedError, ValidationError } from '../../src/utils/errors.js';
 
 describe('Middlewares & Error Framework — Unit Tests', () => {
   describe('authMiddleware (JWT Verification)', () => {
@@ -62,6 +63,36 @@ describe('Middlewares & Error Framework — Unit Tests', () => {
     });
   });
 
+  describe('requireRole (Role-Based Access Control)', () => {
+    it('should reject request when req.user is missing', () => {
+      const req = {};
+      const next = jest.fn();
+
+      requireRole('ADMIN')(req, {}, next);
+
+      expect(next).toHaveBeenCalledWith(expect.any(ForbiddenError));
+      expect(next.mock.calls[0][0].statusCode).toBe(403);
+    });
+
+    it('should reject DISPATCHER on ADMIN-only routes', () => {
+      const req = { user: { id: 'u2', role: 'DISPATCHER' } };
+      const next = jest.fn();
+
+      requireRole('ADMIN')(req, {}, next);
+
+      expect(next).toHaveBeenCalledWith(expect.any(ForbiddenError));
+    });
+
+    it('should allow any listed role in multi-role check', () => {
+      const req = { user: { id: 'u2', role: 'DISPATCHER' } };
+      const next = jest.fn();
+
+      requireRole('ADMIN', 'DISPATCHER')(req, {}, next);
+
+      expect(next).toHaveBeenCalledWith();
+    });
+  });
+
   describe('validate (Joi Request Validation Middleware)', () => {
     const testSchema = {
       body: Joi.object({
@@ -111,6 +142,23 @@ describe('Middlewares & Error Framework — Unit Tests', () => {
       validate(tripQuerySchema)(invalidReq, {}, invalidNext);
 
       expect(invalidNext).toHaveBeenCalledWith(expect.any(ValidationError));
+    });
+
+    it('should default public registration role to DISPATCHER and reject ADMIN self-assignment', () => {
+      const validReq = { body: { email: 'disp@fleet.com', password: 'password123' } };
+      const validNext = jest.fn();
+
+      validate(registerSchema)(validReq, {}, validNext);
+
+      expect(validNext).toHaveBeenCalledWith();
+      expect(validReq.body.role).toBe('DISPATCHER');
+
+      const adminReq = { body: { email: 'evil@fleet.com', password: 'password123', role: 'ADMIN' } };
+      const adminNext = jest.fn();
+
+      validate(registerSchema)(adminReq, {}, adminNext);
+
+      expect(adminNext).toHaveBeenCalledWith(expect.any(ValidationError));
     });
   });
 

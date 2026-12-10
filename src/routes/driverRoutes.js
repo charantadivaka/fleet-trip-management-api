@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { DriverController } from '../controllers/driverController.js';
-import { authenticate } from '../middlewares/authMiddleware.js';
+import { authenticate, requireRole } from '../middlewares/authMiddleware.js';
 import { validate } from '../middlewares/validate.js';
 import {
   createDriverSchema,
@@ -15,9 +15,9 @@ const router = Router();
 router.get('/', validate(driverQuerySchema), DriverController.getDrivers);
 router.get('/:id', validate(driverIdParamSchema), DriverController.getDriverById);
 
-// Protected Write Routes (requires JWT)
-router.post('/', authenticate, validate(createDriverSchema), DriverController.createDriver);
-router.put('/:id', authenticate, validate(driverIdParamSchema), validate(updateDriverSchema), DriverController.updateDriver);
-router.delete('/:id', authenticate, validate(driverIdParamSchema), DriverController.deleteDriver);
+// Protected Write Routes (requires JWT & role authorization)
+router.post('/', authenticate, requireRole('ADMIN', 'DISPATCHER'), validate(createDriverSchema), DriverController.createDriver);
+router.put('/:id', authenticate, requireRole('ADMIN', 'DISPATCHER'), validate(driverIdParamSchema), validate(updateDriverSchema), DriverController.updateDriver);
+router.delete('/:id', authenticate, requireRole('ADMIN'), validate(driverIdParamSchema), DriverController.deleteDriver);
 
 export default router;

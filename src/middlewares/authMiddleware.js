@@ -31,12 +31,17 @@ export const authenticate = (req, res, next) => {
 };
 
 /**
- * Role-Based Access Control Middleware (optional helper)
+ * Role-Based Access Control Middleware
+ * Restricts route access to users matching one of the allowed roles.
  */
-export const requireRole = (requiredRole) => {
+export const requireRole = (...allowedRoles) => {
   return (req, res, next) => {
-    if (!req.user || req.user.role !== requiredRole) {
-      return next(new ForbiddenError(`Access denied: Requires '${requiredRole}' privileges.`));
+    if (!req.user || !allowedRoles.includes(req.user.role)) {
+      const roleLabel =
+        allowedRoles.length === 1
+          ? `'${allowedRoles[0]}'`
+          : `one of [${allowedRoles.join(', ')}]`;
+      return next(new ForbiddenError(`Access denied: Requires ${roleLabel} privileges.`));
     }
     next();
   };
