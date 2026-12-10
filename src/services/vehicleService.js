@@ -1,41 +1,108 @@
 import crypto from 'crypto';
-import { query } from '../config/db.js';
+import { query, getConnection } from '../config/db.js';
 import { NotFoundError, ConflictError } from '../utils/errors.js';
 
 export class VehicleService {
   /**
+   * Validates that a driver exists and is ACTIVE, checks their previous vehicle
+   * does not have an active trip, and unassigns any previous vehicle inside a transaction.
+   * @param {import('mysql2/promise').PoolConnection} connection
+   * @param {string} driverId
+   * @param {string | null} excludeVehicleId
+   */
+  static async _prepareDriverForAssignment(connection, driverId, excludeVehicleId = null) {
+    const [driverRows] = await connection.execute(
+      'SELECT id, name, status FROM drivers WHERE id = ? FOR UPDATE',
+      [driverId]
+    );
+    if (driverRows.length === 0) {
+      throw new NotFoundError(`Driver with ID '${driverId}' was not found`);
+    }
+
+    const driver = driverRows[0];
+    if (driver.status !== 'ACTIVE') {
+      throw new ConflictError(`Cannot assign vehicle to driver '${driver.name}' because driver status is INACTIVE`);
+    }
+
+    const prevVehicleSql = excludeVehicleId
+      ? 'SELECT id FROM vehicles WHERE current_driver_id = ? AND id != ? FOR UPDATE'
+      : 'SELECT id FROM vehicles WHERE current_driver_id = ? FOR UPDATE';
+    const prevVehicleParams = excludeVehicleId ? [driverId, excludeVehicleId] : [driverId];
+
+    const [prevVehicles] = await connection.execute(prevVehicleSql, prevVehicleParams);
+
+    for (const prevVehicle of prevVehicles) {
+      const [activeTrips] = await connection.execute(
+        "SELECT id FROM trips WHERE vehicle_id = ? AND status = 'ACTIVE' LIMIT 1 FOR UPDATE",
+        [prevVehicle.id]
+      );
+      if (activeTrips.length > 0) {
+        throw new ConflictError(
+          `Cannot reassign driver '${driver.name}' because their current vehicle '${prevVehicle.id}' has an active trip in progress (Trip ID: ${activeTrips[0].id})`
+        );
+      }
+
+      await connection.execute(
+        "UPDATE vehicles SET current_driver_id = NULL, status = 'AVAILABLE' WHERE id = ?",
+        [prevVehicle.id]
+      );
+    }
+  }
+
+  /**
    * Create a new vehicle record
    */
   static async createVehicle({ plateNumber, model, make, year, status = 'AVAILABLE', currentDriverId = null }) {
-    // 1. Check plate number uniqueness
-    const [existing] = await query('SELECT id FROM vehicles WHERE plate_number = ?', [plateNumber]);
-    if (existing.length > 0) {
-      throw new ConflictError(`Vehicle with plate number '${plateNumber}' already exists`);
+    const normalizedDriverId = currentDriverId || null;
+
+    if (!normalizedDriverId) {
+      const [existing] = await query('SELECT id FROM vehicles WHERE plate_number = ?', [plateNumber]);
+      if (existing.length > 0) {
+        throw new ConflictError(`Vehicle with plate number '${plateNumber}' already exists`);
+      }
+
+      const id = crypto.randomUUID();
+      await query(
+        `INSERT INTO vehicles (id, plate_number, model, make, year, status, current_driver_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [id, plateNumber, model, make, year, status, null]
+      );
+
+      return this.getVehicleById(id);
     }
 
-    // 2. If assigning a driver during creation, validate driver
-    let finalDriverId = null;
-    let finalStatus = status;
-
-    if (currentDriverId) {
-      const [driver] = await query('SELECT id, status FROM drivers WHERE id = ?', [currentDriverId]);
-      if (driver.length === 0) {
-        throw new NotFoundError(`Driver with ID '${currentDriverId}' does not exist`);
-      }
-      if (driver[0].status !== 'ACTIVE') {
-        throw new ConflictError(`Cannot assign vehicle to inactive driver '${currentDriverId}'`);
-      }
-      finalDriverId = currentDriverId;
-      finalStatus = 'ASSIGNED';
-    }
-
+    const connection = await getConnection();
     const id = crypto.randomUUID();
 
-    await query(
-      `INSERT INTO vehicles (id, plate_number, model, make, year, status, current_driver_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [id, plateNumber, model, make, year, finalStatus, finalDriverId]
-    );
+    try {
+      await connection.beginTransaction();
+
+      // 1. Check plate number uniqueness
+      const [existing] = await connection.execute(
+        'SELECT id FROM vehicles WHERE plate_number = ?',
+        [plateNumber]
+      );
+      if (existing.length > 0) {
+        throw new ConflictError(`Vehicle with plate number '${plateNumber}' already exists`);
+      }
+
+      // 2. Validate driver and unassign any previous vehicle atomically
+      await this._prepareDriverForAssignment(connection, normalizedDriverId, null);
+
+      // 3. Insert newly assigned vehicle
+      await connection.execute(
+        `INSERT INTO vehicles (id, plate_number, model, make, year, status, current_driver_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [id, plateNumber, model, make, year, 'ASSIGNED', normalizedDriverId]
+      );
+
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
 
     return this.getVehicleById(id);
   }
@@ -228,38 +295,57 @@ export class VehicleService {
   }
 
   /**
-   * Assign a vehicle to a driver
+   * Assign a vehicle to a driver atomically
    */
   static async assignVehicle(vehicleId, driverId) {
-    // 1. Verify vehicle exists
-    const vehicle = await this.getVehicleById(vehicleId);
+    const connection = await getConnection();
 
-    // Cannot assign if vehicle is undergoing maintenance
-    if (vehicle.status === 'MAINTENANCE') {
-      throw new ConflictError(`Cannot assign vehicle '${vehicleId}' because its status is MAINTENANCE`);
+    try {
+      await connection.beginTransaction();
+
+      // 1. Lock and verify target vehicle exists and is not in MAINTENANCE
+      const [vehicleRows] = await connection.execute(
+        'SELECT id, status, current_driver_id FROM vehicles WHERE id = ? FOR UPDATE',
+        [vehicleId]
+      );
+      if (vehicleRows.length === 0) {
+        throw new NotFoundError(`Vehicle with ID '${vehicleId}' was not found`);
+      }
+
+      const vehicle = vehicleRows[0];
+      if (vehicle.status === 'MAINTENANCE') {
+        throw new ConflictError(`Cannot assign vehicle '${vehicleId}' because its status is MAINTENANCE`);
+      }
+
+      // Prevent reassigning a vehicle that is currently on an ACTIVE trip with another driver
+      if (vehicle.current_driver_id && vehicle.current_driver_id !== driverId) {
+        const [activeTrips] = await connection.execute(
+          "SELECT id FROM trips WHERE vehicle_id = ? AND status = 'ACTIVE' LIMIT 1 FOR UPDATE",
+          [vehicleId]
+        );
+        if (activeTrips.length > 0) {
+          throw new ConflictError(
+            `Cannot assign vehicle '${vehicleId}' while it has an active trip in progress (Trip ID: ${activeTrips[0].id})`
+          );
+        }
+      }
+
+      // 2. Lock driver and enforce 1-to-1 active vehicle assignment
+      await this._prepareDriverForAssignment(connection, driverId, vehicleId);
+
+      // 3. Assign target vehicle to driver
+      await connection.execute(
+        "UPDATE vehicles SET current_driver_id = ?, status = 'ASSIGNED' WHERE id = ?",
+        [driverId, vehicleId]
+      );
+
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
-
-    // 2. Verify driver exists and is ACTIVE
-    const [driverRows] = await query('SELECT id, name, status FROM drivers WHERE id = ?', [driverId]);
-    if (driverRows.length === 0) {
-      throw new NotFoundError(`Driver with ID '${driverId}' was not found`);
-    }
-    const driver = driverRows[0];
-    if (driver.status !== 'ACTIVE') {
-      throw new ConflictError(`Cannot assign vehicle to driver '${driver.name}' because driver status is INACTIVE`);
-    }
-
-    // 3. If driver already has another vehicle assigned, unassign that vehicle first (1-to-1 active vehicle assignment)
-    await query(
-      "UPDATE vehicles SET current_driver_id = NULL, status = 'AVAILABLE' WHERE current_driver_id = ? AND id != ?",
-      [driverId, vehicleId]
-    );
-
-    // 4. Update vehicle assignment
-    await query(
-      "UPDATE vehicles SET current_driver_id = ?, status = 'ASSIGNED' WHERE id = ?",
-      [driverId, vehicleId]
-    );
 
     return this.getVehicleById(vehicleId);
   }
