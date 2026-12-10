@@ -22,9 +22,9 @@ export class TripService {
     try {
       await connection.beginTransaction();
 
-      // 1. Verify vehicle exists and is operational
+      // 1. Lock and verify vehicle exists and is operational (always lock vehicles before drivers to avoid deadlocks)
       const [vehicleRows] = await connection.execute(
-        'SELECT id, model, make, status FROM vehicles WHERE id = ?',
+        'SELECT id, model, make, status FROM vehicles WHERE id = ? FOR UPDATE',
         [vehicleId]
       );
       if (vehicleRows.length === 0) {
@@ -37,9 +37,9 @@ export class TripService {
         );
       }
 
-      // 2. Verify driver exists and is active
+      // 2. Lock and verify driver exists and is active
       const [driverRows] = await connection.execute(
-        'SELECT id, name, status FROM drivers WHERE id = ?',
+        'SELECT id, name, status FROM drivers WHERE id = ? FOR UPDATE',
         [driverId]
       );
       if (driverRows.length === 0) {
@@ -107,6 +107,14 @@ export class TripService {
       return await this.getTripById(tripId);
     } catch (error) {
       await connection.rollback();
+      if (error.code === 'ER_DUP_ENTRY') {
+        if (error.message?.includes('uq_trips_active_vehicle')) {
+          throw new ConflictError(`Vehicle '${vehicleId}' already has an active trip in progress`);
+        }
+        if (error.message?.includes('uq_trips_active_driver')) {
+          throw new ConflictError(`Driver '${driverId}' is already assigned to an active trip`);
+        }
+      }
       throw error;
     } finally {
       connection.release();

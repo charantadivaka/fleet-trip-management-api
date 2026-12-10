@@ -161,10 +161,60 @@ describe('TripService — Unit Tests', () => {
 
       expect(mockCommit).toHaveBeenCalled();
       expect(mockRelease).toHaveBeenCalled();
+      expect(mockExecute.mock.calls[0][0]).toMatch(/FROM vehicles WHERE id = \? FOR UPDATE/i);
+      expect(mockExecute.mock.calls[1][0]).toMatch(/FROM drivers WHERE id = \? FOR UPDATE/i);
       expect(result.id).toBe('mock-trip-uuid');
       expect(result.status).toBe('ACTIVE');
       expect(result.driver.name).toBe('Alex Johnson');
       expect(result.vehicle.plateNumber).toBe('7XYZ101');
+    });
+
+    it('should map DB uq_trips_active_vehicle ER_DUP_ENTRY to ConflictError and roll back', async () => {
+      mockExecute.mockResolvedValueOnce([[{ id: 'veh-001', model: 'Model 3', make: 'Tesla', status: 'AVAILABLE' }]]);
+      mockExecute.mockResolvedValueOnce([[{ id: 'drv-001', name: 'Alex Johnson', status: 'ACTIVE' }]]);
+      mockExecute.mockResolvedValueOnce([[]]);
+      mockExecute.mockResolvedValueOnce([[]]);
+
+      const dupErr = new Error("Duplicate entry 'veh-001' for key 'trips.uq_trips_active_vehicle'");
+      dupErr.code = 'ER_DUP_ENTRY';
+      mockExecute.mockRejectedValueOnce(dupErr);
+
+      await expect(
+        TripService.createTrip({
+          vehicleId: 'veh-001',
+          driverId: 'drv-001',
+          startTime: new Date().toISOString(),
+          status: 'ACTIVE',
+        })
+      ).rejects.toThrow(ConflictError);
+
+      expect(mockRollback).toHaveBeenCalled();
+      expect(mockRelease).toHaveBeenCalled();
+      expect(mockCommit).not.toHaveBeenCalled();
+    });
+
+    it('should map DB uq_trips_active_driver ER_DUP_ENTRY to ConflictError and roll back', async () => {
+      mockExecute.mockResolvedValueOnce([[{ id: 'veh-001', model: 'Model 3', make: 'Tesla', status: 'AVAILABLE' }]]);
+      mockExecute.mockResolvedValueOnce([[{ id: 'drv-001', name: 'Alex Johnson', status: 'ACTIVE' }]]);
+      mockExecute.mockResolvedValueOnce([[]]);
+      mockExecute.mockResolvedValueOnce([[]]);
+
+      const dupErr = new Error("Duplicate entry 'drv-001' for key 'trips.uq_trips_active_driver'");
+      dupErr.code = 'ER_DUP_ENTRY';
+      mockExecute.mockRejectedValueOnce(dupErr);
+
+      await expect(
+        TripService.createTrip({
+          vehicleId: 'veh-001',
+          driverId: 'drv-001',
+          startTime: new Date().toISOString(),
+          status: 'ACTIVE',
+        })
+      ).rejects.toThrow(ConflictError);
+
+      expect(mockRollback).toHaveBeenCalled();
+      expect(mockRelease).toHaveBeenCalled();
+      expect(mockCommit).not.toHaveBeenCalled();
     });
   });
 
