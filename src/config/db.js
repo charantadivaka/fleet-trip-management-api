@@ -51,3 +51,11 @@ export const testConnection = async () => {
     return false;
   }
 };
+
+/**
+ * Gracefully drains and closes the MySQL connection pool.
+ * @returns {Promise<void>}
+ */
+export const closePool = async () => {
+  await pool.end();
+};
