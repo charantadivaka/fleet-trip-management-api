@@ -37,6 +37,43 @@ export const getConnection = async () => {
 };
 
 /**
+ * Executes a parameterized SQL statement on either an active transactional
+ * connection or the shared connection pool.
+ * @param {string} sql - SQL query string
+ * @param {Array} params - Query parameters (prevents SQL injection)
+ * @param {mysql.PoolConnection | null} connection - Optional transactional connection
+ * @returns {Promise<[any, any]>} [rows, fields]
+ */
+export const executeQuery = async (sql, params = [], connection = null) => {
+  if (connection) {
+    return connection.execute(sql, params);
+  }
+  return pool.execute(sql, params);
+};
+
+/**
+ * Runs a callback inside an ACID MySQL transaction, handling commit,
+ * rollback, and connection release automatically.
+ * @template T
+ * @param {(connection: mysql.PoolConnection) => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+export const withTransaction = async (fn) => {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const result = await fn(connection);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+};
+
+/**
  * Health check helper to test database connectivity
  * @returns {Promise<boolean>}
  */

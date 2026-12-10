@@ -18,7 +18,7 @@ jest.unstable_mockModule('mysql2/promise', () => ({
   },
 }));
 
-const { testConnection, closePool } = await import('../../src/config/db.js');
+const { testConnection, closePool, executeQuery, withTransaction } = await import('../../src/config/db.js');
 
 describe('Database Pool Helpers (src/config/db.js)', () => {
   beforeEach(() => {
@@ -54,5 +54,67 @@ describe('Database Pool Helpers (src/config/db.js)', () => {
     await closePool();
 
     expect(mockEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it('executeQuery should use pool.execute when no connection is provided', async () => {
+    mockExecute.mockResolvedValueOnce([[{ id: '1' }], []]);
+
+    const result = await executeQuery('SELECT * FROM drivers WHERE id = ?', ['1']);
+
+    expect(mockExecute).toHaveBeenCalledWith('SELECT * FROM drivers WHERE id = ?', ['1']);
+    expect(result[0]).toEqual([{ id: '1' }]);
+  });
+
+  it('executeQuery should use connection.execute when a transactional connection is provided', async () => {
+    const connExecute = jest.fn().mockResolvedValueOnce([[{ id: '2' }], []]);
+    const txConn = { execute: connExecute };
+
+    const result = await executeQuery('SELECT * FROM vehicles WHERE id = ?', ['2'], txConn);
+
+    expect(connExecute).toHaveBeenCalledWith('SELECT * FROM vehicles WHERE id = ?', ['2']);
+    expect(mockExecute).not.toHaveBeenCalled();
+    expect(result[0]).toEqual([{ id: '2' }]);
+  });
+
+  it('withTransaction should commit and release connection on success', async () => {
+    const txConn = {
+      beginTransaction: jest.fn().mockResolvedValueOnce(),
+      commit: jest.fn().mockResolvedValueOnce(),
+      rollback: jest.fn().mockResolvedValueOnce(),
+      release: jest.fn(),
+    };
+    mockGetConnection.mockResolvedValueOnce(txConn);
+
+    const outcome = await withTransaction(async (conn) => {
+      expect(conn).toBe(txConn);
+      return 'done';
+    });
+
+    expect(outcome).toBe('done');
+    expect(txConn.beginTransaction).toHaveBeenCalledTimes(1);
+    expect(txConn.commit).toHaveBeenCalledTimes(1);
+    expect(txConn.rollback).not.toHaveBeenCalled();
+    expect(txConn.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('withTransaction should rollback, rethrow, and release connection on failure', async () => {
+    const txConn = {
+      beginTransaction: jest.fn().mockResolvedValueOnce(),
+      commit: jest.fn().mockResolvedValueOnce(),
+      rollback: jest.fn().mockResolvedValueOnce(),
+      release: jest.fn(),
+    };
+    mockGetConnection.mockResolvedValueOnce(txConn);
+
+    await expect(
+      withTransaction(async () => {
+        throw new Error('Conflict detected');
+      })
+    ).rejects.toThrow('Conflict detected');
+
+    expect(txConn.beginTransaction).toHaveBeenCalledTimes(1);
+    expect(txConn.commit).not.toHaveBeenCalled();
+    expect(txConn.rollback).toHaveBeenCalledTimes(1);
+    expect(txConn.release).toHaveBeenCalledTimes(1);
   });
 });
