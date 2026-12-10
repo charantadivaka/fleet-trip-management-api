@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { query } from '../config/db.js';
 import { DriverRepository } from '../repositories/driverRepository.js';
+import { VehicleRepository } from '../repositories/vehicleRepository.js';
 import { NotFoundError, ConflictError } from '../utils/errors.js';
 
 export class DriverService {
@@ -85,11 +86,8 @@ export class DriverService {
       );
     }
 
-    // 3. Unassign from any vehicles before deletion (moved to VehicleRepository in Task 4)
-    await query(
-      "UPDATE vehicles SET current_driver_id = NULL, status = 'AVAILABLE' WHERE current_driver_id = ?",
-      [id]
-    );
+    // 3. Unassign from any vehicles before deletion
+    await VehicleRepository.unassignByDriverId(id);
 
     // 4. Delete driver
     await DriverRepository.deleteById(id);
