@@ -28,16 +28,27 @@ export const createTripSchema = {
   }),
 };
 
+const isoDateQueryField = (fieldName) =>
+  Joi.string()
+    .trim()
+    .custom((value, helpers) => {
+      const { error } = Joi.string().isoDate().validate(value, { convert: false });
+      if (error) {
+        return helpers.error('string.isoDate');
+      }
+      return value;
+    })
+    .optional()
+    .messages({
+      'string.isoDate': `${fieldName} must be a valid ISO 8601 date string`,
+    });
+
 export const tripQuerySchema = {
   query: Joi.object({
     driverId: Joi.string().trim().optional(),
     vehicleId: Joi.string().trim().optional(),
-    startDate: Joi.date().iso().optional().messages({
-      'date.format': 'startDate must be a valid ISO 8601 date string',
-    }),
-    endDate: Joi.date().iso().optional().messages({
-      'date.format': 'endDate must be a valid ISO 8601 date string',
-    }),
+    startDate: isoDateQueryField('startDate'),
+    endDate: isoDateQueryField('endDate'),
     minFare: Joi.number().min(0).precision(2).optional().messages({
       'number.min': 'minFare cannot be negative',
     }),
@@ -49,12 +60,8 @@ export const tripQuerySchema = {
 
 export const summaryQuerySchema = {
   query: Joi.object({
-    startDate: Joi.date().iso().optional().messages({
-      'date.format': 'startDate must be a valid ISO 8601 date string',
-    }),
-    endDate: Joi.date().iso().optional().messages({
-      'date.format': 'endDate must be a valid ISO 8601 date string',
-    }),
+    startDate: isoDateQueryField('startDate'),
+    endDate: isoDateQueryField('endDate'),
   }),
 };
 

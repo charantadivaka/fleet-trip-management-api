@@ -2,7 +2,36 @@ import crypto from 'crypto';
 import { query, getConnection } from '../config/db.js';
 import { NotFoundError, ConflictError, BadRequestError } from '../utils/errors.js';
 
+const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function formatMySqlDateTime(date) {
+  return date.toISOString().slice(0, 19).replace('T', ' ');
+}
+
 export class TripService {
+  /**
+   * Appends sargable start_time range predicates.
+   * Date-only endDate values (YYYY-MM-DD) use an exclusive next-day midnight bound
+   * so trips occurring later on endDate are included.
+   */
+  static _appendDateRangeConditions({ startDate, endDate, column = 'start_time', conditions, params }) {
+    if (startDate) {
+      conditions.push(`${column} >= ?`);
+      params.push(formatMySqlDateTime(new Date(startDate)));
+    }
+
+    if (endDate) {
+      if (typeof endDate === 'string' && DATE_ONLY_REGEX.test(endDate.trim())) {
+        const nextDay = new Date(`${endDate.trim()}T00:00:00.000Z`);
+        nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+        conditions.push(`${column} < ?`);
+        params.push(formatMySqlDateTime(nextDay));
+      } else {
+        conditions.push(`${column} <= ?`);
+        params.push(formatMySqlDateTime(new Date(endDate)));
+      }
+    }
+  }
   /**
    * Create a trip with strict active trip duplicate prevention
    * Ensures that neither the vehicle nor the driver is currently on an ACTIVE trip.
@@ -148,15 +177,13 @@ export class TripService {
       params.push(vehicleId);
     }
 
-    if (startDate) {
-      conditions.push('t.start_time >= ?');
-      params.push(new Date(startDate).toISOString().slice(0, 19).replace('T', ' '));
-    }
-
-    if (endDate) {
-      conditions.push('t.start_time <= ?');
-      params.push(new Date(endDate).toISOString().slice(0, 19).replace('T', ' '));
-    }
+    this._appendDateRangeConditions({
+      startDate,
+      endDate,
+      column: 't.start_time',
+      conditions,
+      params,
+    });
 
     if (minFare !== undefined && minFare !== null) {
       conditions.push('t.fare >= ?');
@@ -308,14 +335,13 @@ export class TripService {
     const conditions = ["status = 'COMPLETED'"];
     const params = [];
 
-    if (startDate) {
-      conditions.push('start_time >= ?');
-      params.push(new Date(startDate).toISOString().slice(0, 19).replace('T', ' '));
-    }
-    if (endDate) {
-      conditions.push('start_time <= ?');
-      params.push(new Date(endDate).toISOString().slice(0, 19).replace('T', ' '));
-    }
+    this._appendDateRangeConditions({
+      startDate,
+      endDate,
+      column: 'start_time',
+      conditions,
+      params,
+    });
 
     const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
@@ -337,14 +363,13 @@ export class TripService {
     const driverConditions = ["t.status = 'COMPLETED'"];
     const driverParams = [];
 
-    if (startDate) {
-      driverConditions.push('t.start_time >= ?');
-      driverParams.push(new Date(startDate).toISOString().slice(0, 19).replace('T', ' '));
-    }
-    if (endDate) {
-      driverConditions.push('t.start_time <= ?');
-      driverParams.push(new Date(endDate).toISOString().slice(0, 19).replace('T', ' '));
-    }
+    this._appendDateRangeConditions({
+      startDate,
+      endDate,
+      column: 't.start_time',
+      conditions: driverConditions,
+      params: driverParams,
+    });
 
     const driverWhereClause = `WHERE ${driverConditions.join(' AND ')}`;
 

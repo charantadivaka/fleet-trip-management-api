@@ -275,6 +275,39 @@ describe('TripService — Unit Tests', () => {
       expect(summary.averageFare).toBe(0);
       expect(summary.topDriversByFare).toEqual([]);
     });
+
+    it('should use exclusive next-day bound when endDate is a date-only string', async () => {
+      mockQuery.mockResolvedValueOnce([[{ totalTrips: 1, totalDistance: '10.00', totalFare: '25.00', averageFare: '25.00' }]]);
+      mockQuery.mockResolvedValueOnce([[]]);
+
+      await TripService.getTripSummary({ startDate: '2026-11-01', endDate: '2026-11-30' });
+
+      expect(mockQuery.mock.calls[0][0]).toContain('start_time >= ? AND start_time < ?');
+      expect(mockQuery.mock.calls[0][1]).toEqual(['2026-11-01 00:00:00', '2026-12-01 00:00:00']);
+      expect(mockQuery.mock.calls[1][0]).toContain('t.start_time >= ? AND t.start_time < ?');
+      expect(mockQuery.mock.calls[1][1]).toEqual(['2026-11-01 00:00:00', '2026-12-01 00:00:00']);
+    });
+  });
+
+  describe('getTrips — Date Range Filtering', () => {
+    it('should include the full endDate day for date-only strings and exact timestamp for ISO timestamps', async () => {
+      mockQuery.mockResolvedValueOnce([[{ total: 0 }]]);
+      mockQuery.mockResolvedValueOnce([[]]);
+
+      await TripService.getTrips({ startDate: '2026-11-01', endDate: '2026-11-30' });
+
+      expect(mockQuery.mock.calls[0][0]).toContain('t.start_time >= ? AND t.start_time < ?');
+      expect(mockQuery.mock.calls[0][1]).toEqual(['2026-11-01 00:00:00', '2026-12-01 00:00:00']);
+
+      jest.clearAllMocks();
+      mockQuery.mockResolvedValueOnce([[{ total: 0 }]]);
+      mockQuery.mockResolvedValueOnce([[]]);
+
+      await TripService.getTrips({ endDate: '2026-11-30T15:30:00.000Z' });
+
+      expect(mockQuery.mock.calls[0][0]).toContain('t.start_time <= ?');
+      expect(mockQuery.mock.calls[0][1]).toEqual(['2026-11-30 15:30:00']);
+    });
   });
 
   describe('updateTripStatus', () => {

@@ -4,6 +4,7 @@ import Joi from 'joi';
 import { authenticate } from '../../src/middlewares/authMiddleware.js';
 import { validate } from '../../src/middlewares/validate.js';
 import { errorHandler } from '../../src/middlewares/errorHandler.js';
+import { tripQuerySchema } from '../../src/validations/tripValidation.js';
 import { env } from '../../src/config/env.js';
 import { AppError, UnauthorizedError, ValidationError } from '../../src/utils/errors.js';
 
@@ -93,6 +94,23 @@ describe('Middlewares & Error Framework — Unit Tests', () => {
       expect(req.body.email).toBe('test@domain.com');
       expect(req.body.fare).toBe(25);
       expect(req.body.maliciousExtraField).toBeUndefined(); // stripped unknown
+    });
+
+    it('should keep date-only query strings intact in tripQuerySchema and reject invalid ISO dates', () => {
+      const validReq = { query: { startDate: '2026-11-01', endDate: '2026-11-30' } };
+      const validNext = jest.fn();
+
+      validate(tripQuerySchema)(validReq, {}, validNext);
+
+      expect(validNext).toHaveBeenCalledWith();
+      expect(validReq.query.endDate).toBe('2026-11-30');
+
+      const invalidReq = { query: { endDate: 'not-a-date' } };
+      const invalidNext = jest.fn();
+
+      validate(tripQuerySchema)(invalidReq, {}, invalidNext);
+
+      expect(invalidNext).toHaveBeenCalledWith(expect.any(ValidationError));
     });
   });
 
