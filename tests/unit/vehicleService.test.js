@@ -128,7 +128,7 @@ describe('VehicleService — Unit Tests', () => {
   describe('assignVehicle', () => {
     it('should successfully assign vehicle to active driver inside a transaction', async () => {
       // 1. Target vehicle lock -> AVAILABLE
-      mockExecute.mockResolvedValueOnce([[{ id: 'veh-001', status: 'AVAILABLE', current_driver_id: null }]]);
+      mockExecute.mockResolvedValueOnce([[{ id: 'veh-001', status: 'AVAILABLE', currentDriverId: null }]]);
       // 2. Driver lock -> ACTIVE
       mockExecute.mockResolvedValueOnce([[{ id: 'drv-001', name: 'Alex Johnson', status: 'ACTIVE' }]]);
       // 3. Driver previous vehicles -> none
@@ -165,7 +165,7 @@ describe('VehicleService — Unit Tests', () => {
     });
 
     it('should throw ConflictError and roll back if vehicle is under MAINTENANCE', async () => {
-      mockExecute.mockResolvedValueOnce([[{ id: 'veh-006', status: 'MAINTENANCE', current_driver_id: null }]]);
+      mockExecute.mockResolvedValueOnce([[{ id: 'veh-006', status: 'MAINTENANCE', currentDriverId: null }]]);
 
       await expect(
         VehicleService.assignVehicle('veh-006', 'drv-001')
@@ -177,19 +177,20 @@ describe('VehicleService — Unit Tests', () => {
     });
 
     it('should throw ConflictError if target vehicle has an active trip with another driver', async () => {
-      mockExecute.mockResolvedValueOnce([[{ id: 'veh-001', status: 'ASSIGNED', current_driver_id: 'drv-other' }]]);
+      mockExecute.mockResolvedValueOnce([[{ id: 'veh-001', status: 'ASSIGNED', currentDriverId: 'drv-other' }]]);
       mockExecute.mockResolvedValueOnce([[{ id: 'trp-active-1' }]]);
 
       await expect(
         VehicleService.assignVehicle('veh-001', 'drv-001')
       ).rejects.toThrow(ConflictError);
 
+      expect(mockExecute.mock.calls[1][0]).toMatch(/FROM trips WHERE vehicle_id = \? AND status = 'ACTIVE'/i);
       expect(mockRollback).toHaveBeenCalled();
       expect(mockRelease).toHaveBeenCalled();
     });
 
     it('should throw ConflictError if driver is INACTIVE', async () => {
-      mockExecute.mockResolvedValueOnce([[{ id: 'veh-001', status: 'AVAILABLE', current_driver_id: null }]]);
+      mockExecute.mockResolvedValueOnce([[{ id: 'veh-001', status: 'AVAILABLE', currentDriverId: null }]]);
       mockExecute.mockResolvedValueOnce([[{ id: 'drv-008', name: 'James Wilson', status: 'INACTIVE' }]]);
 
       await expect(
@@ -201,7 +202,7 @@ describe('VehicleService — Unit Tests', () => {
     });
 
     it('should throw ConflictError if driver previously assigned vehicle has an active trip', async () => {
-      mockExecute.mockResolvedValueOnce([[{ id: 'veh-002', status: 'AVAILABLE', current_driver_id: null }]]);
+      mockExecute.mockResolvedValueOnce([[{ id: 'veh-002', status: 'AVAILABLE', currentDriverId: null }]]);
       mockExecute.mockResolvedValueOnce([[{ id: 'drv-001', name: 'Alex Johnson', status: 'ACTIVE' }]]);
       mockExecute.mockResolvedValueOnce([[{ id: 'veh-001' }]]);
       mockExecute.mockResolvedValueOnce([[{ id: 'trp-active-99' }]]);

@@ -18,9 +18,33 @@ const mockConnection = {
 
 const mockGetConnection = jest.fn().mockResolvedValue(mockConnection);
 
+const mockExecuteQuery = jest.fn((sql, params = [], connection = null) => {
+  if (connection) {
+    return connection.execute(sql, params);
+  }
+  return mockQuery(sql, params);
+});
+
+const mockWithTransaction = jest.fn(async (fn) => {
+  const connection = await mockGetConnection();
+  try {
+    await connection.beginTransaction();
+    const result = await fn(connection);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+});
+
 jest.unstable_mockModule('../../src/config/db.js', () => ({
   query: mockQuery,
   getConnection: mockGetConnection,
+  executeQuery: mockExecuteQuery,
+  withTransaction: mockWithTransaction,
   pool: {},
 }));
 
@@ -329,10 +353,10 @@ describe('TripService — Unit Tests', () => {
         [
           {
             id: 'trp-done',
-            vehicle_id: 'veh-001',
-            driver_id: 'drv-001',
+            vehicleId: 'veh-001',
+            driverId: 'drv-001',
             status: 'COMPLETED',
-            start_time: new Date('2026-11-28T10:00:00.000Z'),
+            startTime: new Date('2026-11-28T10:00:00.000Z'),
           },
         ],
       ]);
@@ -351,10 +375,10 @@ describe('TripService — Unit Tests', () => {
         [
           {
             id: 'trp-active',
-            vehicle_id: 'veh-001',
-            driver_id: 'drv-001',
+            vehicleId: 'veh-001',
+            driverId: 'drv-001',
             status: 'ACTIVE',
-            start_time: '2026-11-28T12:00:00.000Z',
+            startTime: '2026-11-28T12:00:00.000Z',
           },
         ],
       ]);
@@ -377,10 +401,10 @@ describe('TripService — Unit Tests', () => {
           [
             {
               id: 'trp-active',
-              vehicle_id: 'veh-001',
-              driver_id: 'drv-001',
+              vehicleId: 'veh-001',
+              driverId: 'drv-001',
               status: 'ACTIVE',
-              start_time: '2026-11-28T10:00:00.000Z',
+              startTime: '2026-11-28T10:00:00.000Z',
             },
           ],
         ]);

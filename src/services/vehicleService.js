@@ -1,7 +1,8 @@
 import crypto from 'crypto';
-import { executeQuery, withTransaction } from '../config/db.js';
+import { withTransaction } from '../config/db.js';
 import { VehicleRepository } from '../repositories/vehicleRepository.js';
 import { DriverRepository } from '../repositories/driverRepository.js';
+import { TripRepository } from '../repositories/tripRepository.js';
 import { NotFoundError, ConflictError } from '../utils/errors.js';
 
 export class VehicleService {
@@ -26,15 +27,14 @@ export class VehicleService {
     );
 
     for (const prevVehicle of prevVehicles) {
-      // Moved to TripRepository in Task 5
-      const [activeTrips] = await executeQuery(
-        "SELECT id FROM trips WHERE vehicle_id = ? AND status = 'ACTIVE' LIMIT 1 FOR UPDATE",
-        [prevVehicle.id],
+      const activeTrip = await TripRepository.findActiveByVehicleId(
+        prevVehicle.id,
+        { forUpdate: true },
         connection
       );
-      if (activeTrips.length > 0) {
+      if (activeTrip) {
         throw new ConflictError(
-          `Cannot reassign driver '${driver.name}' because their current vehicle '${prevVehicle.id}' has an active trip in progress (Trip ID: ${activeTrips[0].id})`
+          `Cannot reassign driver '${driver.name}' because their current vehicle '${prevVehicle.id}' has an active trip in progress (Trip ID: ${activeTrip.id})`
         );
       }
 
@@ -135,14 +135,10 @@ export class VehicleService {
   static async deleteVehicle(id) {
     await this.getVehicleById(id);
 
-    // Moved to TripRepository in Task 5
-    const [activeTrips] = await executeQuery(
-      "SELECT id FROM trips WHERE vehicle_id = ? AND status = 'ACTIVE' LIMIT 1",
-      [id]
-    );
-    if (activeTrips.length > 0) {
+    const activeTrip = await TripRepository.findActiveByVehicleId(id);
+    if (activeTrip) {
       throw new ConflictError(
-        `Cannot delete vehicle '${id}' because it currently has an active trip in progress (Trip ID: ${activeTrips[0].id})`
+        `Cannot delete vehicle '${id}' because it currently has an active trip in progress (Trip ID: ${activeTrip.id})`
       );
     }
 
@@ -165,15 +161,14 @@ export class VehicleService {
       }
 
       if (vehicle.currentDriverId && vehicle.currentDriverId !== driverId) {
-        // Moved to TripRepository in Task 5
-        const [activeTrips] = await executeQuery(
-          "SELECT id FROM trips WHERE vehicle_id = ? AND status = 'ACTIVE' LIMIT 1 FOR UPDATE",
-          [vehicleId],
+        const activeTrip = await TripRepository.findActiveByVehicleId(
+          vehicleId,
+          { forUpdate: true },
           connection
         );
-        if (activeTrips.length > 0) {
+        if (activeTrip) {
           throw new ConflictError(
-            `Cannot assign vehicle '${vehicleId}' while it has an active trip in progress (Trip ID: ${activeTrips[0].id})`
+            `Cannot assign vehicle '${vehicleId}' while it has an active trip in progress (Trip ID: ${activeTrip.id})`
           );
         }
       }
@@ -191,14 +186,10 @@ export class VehicleService {
   static async unassignVehicle(vehicleId) {
     await this.getVehicleById(vehicleId);
 
-    // Moved to TripRepository in Task 5
-    const [activeTrips] = await executeQuery(
-      "SELECT id FROM trips WHERE vehicle_id = ? AND status = 'ACTIVE' LIMIT 1",
-      [vehicleId]
-    );
-    if (activeTrips.length > 0) {
+    const activeTrip = await TripRepository.findActiveByVehicleId(vehicleId);
+    if (activeTrip) {
       throw new ConflictError(
-        `Cannot unassign vehicle '${vehicleId}' while it has an active trip in progress (Trip ID: ${activeTrips[0].id})`
+        `Cannot unassign vehicle '${vehicleId}' while it has an active trip in progress (Trip ID: ${activeTrip.id})`
       );
     }
 

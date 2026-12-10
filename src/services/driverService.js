@@ -1,7 +1,8 @@
 import crypto from 'crypto';
-import { query } from '../config/db.js';
+import { withTransaction } from '../config/db.js';
 import { DriverRepository } from '../repositories/driverRepository.js';
 import { VehicleRepository } from '../repositories/vehicleRepository.js';
+import { TripRepository } from '../repositories/tripRepository.js';
 import { NotFoundError, ConflictError } from '../utils/errors.js';
 
 export class DriverService {
@@ -69,28 +70,29 @@ export class DriverService {
   }
 
   /**
-   * Delete a driver record
+   * Delete a driver record atomically
    */
   static async deleteDriver(id) {
-    // 1. Verify driver exists
-    await this.getDriverById(id);
+    await withTransaction(async (connection) => {
+      const driver = await DriverRepository.findByIdForUpdate(id, connection);
+      if (!driver) {
+        throw new NotFoundError(`Driver with ID '${id}' was not found`);
+      }
 
-    // 2. Prevent deletion if driver is on an active trip (moved to TripRepository in Task 5)
-    const [activeTrips] = await query(
-      "SELECT id FROM trips WHERE driver_id = ? AND status = 'ACTIVE' LIMIT 1",
-      [id]
-    );
-    if (activeTrips.length > 0) {
-      throw new ConflictError(
-        `Cannot delete driver '${id}' because they currently have an active trip in progress (Trip ID: ${activeTrips[0].id})`
+      const activeTrip = await TripRepository.findActiveByDriverId(
+        id,
+        { forUpdate: true },
+        connection
       );
-    }
+      if (activeTrip) {
+        throw new ConflictError(
+          `Cannot delete driver '${id}' because they currently have an active trip in progress (Trip ID: ${activeTrip.id})`
+        );
+      }
 
-    // 3. Unassign from any vehicles before deletion
-    await VehicleRepository.unassignByDriverId(id);
-
-    // 4. Delete driver
-    await DriverRepository.deleteById(id);
+      await VehicleRepository.unassignByDriverId(id, connection);
+      await DriverRepository.deleteById(id, connection);
+    });
 
     return { message: `Driver with ID '${id}' deleted successfully` };
   }
