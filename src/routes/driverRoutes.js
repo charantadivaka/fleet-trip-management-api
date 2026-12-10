@@ -11,13 +11,16 @@ import {
 
 const router = Router();
 
-// Public Read Routes
+// All driver endpoints require a valid JWT
+router.use(authenticate);
+
+// Read Routes
 router.get('/', validate(driverQuerySchema), DriverController.getDrivers);
 router.get('/:id', validate(driverIdParamSchema), DriverController.getDriverById);
 
-// Protected Write Routes (requires JWT & role authorization)
-router.post('/', authenticate, requireRole('ADMIN', 'DISPATCHER'), validate(createDriverSchema), DriverController.createDriver);
-router.put('/:id', authenticate, requireRole('ADMIN', 'DISPATCHER'), validate(driverIdParamSchema), validate(updateDriverSchema), DriverController.updateDriver);
-router.delete('/:id', authenticate, requireRole('ADMIN'), validate(driverIdParamSchema), DriverController.deleteDriver);
+// Role-Restricted Write Routes
+router.post('/', requireRole('ADMIN', 'DISPATCHER'), validate(createDriverSchema), DriverController.createDriver);
+router.put('/:id', requireRole('ADMIN', 'DISPATCHER'), validate(driverIdParamSchema), validate(updateDriverSchema), DriverController.updateDriver);
+router.delete('/:id', requireRole('ADMIN'), validate(driverIdParamSchema), DriverController.deleteDriver);
 
 export default router;

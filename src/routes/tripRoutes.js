@@ -12,14 +12,17 @@ import {
 
 const router = Router();
 
-// Public Read Routes (Note: /summary MUST be registered before /:id)
+// All trip endpoints require a valid JWT
+router.use(authenticate);
+
+// Read Routes (Note: /summary MUST be registered before /:id)
 router.get('/', validate(tripQuerySchema), TripController.getTrips);
 router.get('/summary', validate(summaryQuerySchema), TripController.getTripSummary);
 router.get('/:id', validate(tripIdParamSchema), TripController.getTripById);
 
-// Protected Write Routes (requires JWT & role authorization)
-router.post('/', authenticate, requireRole('ADMIN', 'DISPATCHER'), validate(createTripSchema), TripController.createTrip);
-router.patch('/:id/status', authenticate, requireRole('ADMIN', 'DISPATCHER'), validate(tripIdParamSchema), validate(updateTripStatusSchema), TripController.updateTripStatus);
-router.delete('/:id', authenticate, requireRole('ADMIN'), validate(tripIdParamSchema), TripController.deleteTrip);
+// Role-Restricted Write Routes
+router.post('/', requireRole('ADMIN', 'DISPATCHER'), validate(createTripSchema), TripController.createTrip);
+router.patch('/:id/status', requireRole('ADMIN', 'DISPATCHER'), validate(tripIdParamSchema), validate(updateTripStatusSchema), TripController.updateTripStatus);
+router.delete('/:id', requireRole('ADMIN'), validate(tripIdParamSchema), TripController.deleteTrip);
 
 export default router;

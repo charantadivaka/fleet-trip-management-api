@@ -4,7 +4,7 @@ import { UnauthorizedError, ForbiddenError } from '../utils/errors.js';
 
 /**
  * JWT Authentication Middleware
- * Enforces authorization for write operations (POST, PUT, PATCH, DELETE).
+ * Verifies the Bearer token for protected fleet API operations.
  * Expects header: "Authorization: Bearer <token>"
  */
 export const authenticate = (req, res, next) => {
